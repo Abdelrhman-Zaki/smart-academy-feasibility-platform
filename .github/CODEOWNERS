@@ -1,0 +1,4 @@
+# CODEOWNERS — repository owner: @Abdelrhman-Zaki (GitHub identity confirmed 2026-12-05).
+# All changes require the checks in CONTRIBUTING.md (typecheck, lint, tests, build) to pass.
+* @Abdelrhman-Zaki
+/lib/engines/ @Abdelrhman-Zaki
