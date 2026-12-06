@@ -7,14 +7,23 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import type { StudyState } from "@/lib/types";
 import { baselineStudy, STORAGE_KEY, STUDY_VERSION } from "@/lib/data/baseline";
+import { DEFAULT_LOCALE, isLocale } from "@/lib/i18n/types";
+
+/** Error codes returned by importJSON — the shell translates them via
+ *  the `common` dictionary so the message follows the app locale.
+ *  "invalid" = valid JSON but not a Smart Academy study (version/shape
+ *  mismatch); "json" = not valid JSON at all. */
+export type ImportErrorCode = "invalid" | "json";
 
 interface StudyContextValue {
   study: StudyState;
   loaded: boolean;
   setStudy: (updater: (prev: StudyState) => StudyState) => void;
   resetToBaseline: () => void;
+  /** Remove a scenario (never the active one, never the last one). */
+  deleteScenario: (id: string) => void;
   exportJSON: () => void;
-  importJSON: (json: string) => { ok: boolean; error?: string };
+  importJSON: (json: string) => { ok: boolean; error?: ImportErrorCode };
 }
 
 const StudyContext = createContext<StudyContextValue | null>(null);
@@ -32,6 +41,16 @@ function isValidStudy(value: unknown): value is StudyState {
   );
 }
 
+/** Load-time migration: studies saved before the bilingual redesign have
+ *  no `locale` field (or a corrupt one) and default to Arabic. Every other
+ *  field is preserved untouched. */
+function migrateStudy(parsed: StudyState): StudyState {
+  return {
+    ...parsed,
+    locale: isLocale(parsed.locale) ? parsed.locale : DEFAULT_LOCALE,
+  };
+}
+
 export function StudyProvider({ children }: { children: React.ReactNode }) {
   const [study, setStudyState] = useState<StudyState>(() => baselineStudy());
   const [loaded, setLoaded] = useState(false);
@@ -46,7 +65,7 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         // with [] deps, so it cannot cascade or loop. Loading must happen
         // after mount so server rendering still emits the baseline.
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        if (isValidStudy(parsed)) setStudyState(parsed);
+        if (isValidStudy(parsed)) setStudyState(migrateStudy(parsed));
       }
     } catch {
       // Corrupt saved study: keep the approved baseline.
@@ -69,7 +88,15 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
       loaded,
       setStudy: (updater) =>
         setStudyState((prev) => ({ ...updater(prev), updatedAt: new Date().toISOString() })),
-      resetToBaseline: () => setStudyState(baselineStudy()),
+      resetToBaseline: () =>
+        // Resetting the study restores the approved figures; the UI locale
+        // is a display preference, not study data, so it is preserved.
+        setStudyState((prev) => ({ ...baselineStudy(), locale: prev.locale ?? DEFAULT_LOCALE })),
+      deleteScenario: (id: string) =>
+        setStudyState((prev) => {
+          if (id === prev.activeScenarioId || prev.scenarios.length <= 1) return prev;
+          return { ...prev, scenarios: prev.scenarios.filter((sc) => sc.id !== id) };
+        }),
       exportJSON: () => {
         const blob = new Blob([JSON.stringify(study, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
@@ -83,12 +110,12 @@ export function StudyProvider({ children }: { children: React.ReactNode }) {
         try {
           const parsed: unknown = JSON.parse(json);
           if (!isValidStudy(parsed)) {
-            return { ok: false, error: "Not a valid Smart Academy study file (version or shape mismatch)." };
+            return { ok: false, error: "invalid" as const };
           }
-          setStudyState(parsed);
+          setStudyState(migrateStudy(parsed));
           return { ok: true };
         } catch {
-          return { ok: false, error: "The file is not valid JSON." };
+          return { ok: false, error: "json" as const };
         }
       },
     }),

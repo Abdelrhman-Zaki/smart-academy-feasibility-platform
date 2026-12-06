@@ -1,7 +1,14 @@
 "use client";
 /**
- * Application shell — Blueprint §8 navigation hierarchy.
- * Sidebar groups the 14 screens under the nine principal modules.
+ * Application shell — "Quiet Precision" redesign (bilingual, Dec 2026).
+ * Compact, quiet navigation grouped by module; restrained lucide icons
+ * with no coloured icon containers; active indicator on the logical side
+ * (border-inline-start) so it flips with dir. The sidebar sits on the
+ * inline-start side — right in RTL, left in LTR — via `start-0` and
+ * `ps-64`, not via mirrored markup.
+ *
+ * All visible strings come from the dictionaries (useLocale). Export /
+ * import / reset behaviour and store wiring are unchanged from v1.1.
  */
 import { useRef, useState } from "react";
 import Link from "next/link";
@@ -10,41 +17,81 @@ import {
   LayoutDashboard, TrendingUp, Wrench, Calculator, GitCompareArrows,
   MapPin, Sigma, CalendarRange, BarChart3, Share2, Gauge, Timer,
   ShieldAlert, FileText, GraduationCap, Download, Upload, RotateCcw,
+  Languages,
 } from "lucide-react";
 import { useStudy } from "@/lib/store";
+import { useLocale, type Dict } from "@/lib/i18n";
+import type { Locale } from "@/lib/i18n/types";
 
-const NAV: { group: string; items: { href: string; label: string; icon: React.ComponentType<{ className?: string }> }[] }[] = [
-  { group: "Study", items: [
-    { href: "/overview", label: "Executive Overview", icon: LayoutDashboard },
+type NavGroupKey = keyof Dict["nav"]["groups"];
+type NavItemKey = keyof Dict["nav"]["items"];
+
+const NAV: { group: NavGroupKey; items: { href: string; key: NavItemKey; icon: React.ComponentType<{ className?: string }> }[] }[] = [
+  { group: "study", items: [
+    { href: "/overview", key: "overview", icon: LayoutDashboard },
   ]},
-  { group: "Feasibility", items: [
-    { href: "/market", label: "Market Feasibility", icon: TrendingUp },
-    { href: "/technical", label: "Technical & Ops", icon: Wrench },
+  { group: "feasibility", items: [
+    { href: "/market", key: "market", icon: TrendingUp },
+    { href: "/technical", key: "technical", icon: Wrench },
   ]},
-  { group: "Financial", items: [
-    { href: "/financial", label: "Financial Feasibility", icon: Calculator },
-    { href: "/scenarios", label: "Scenario Comparison", icon: GitCompareArrows },
+  { group: "financial", items: [
+    { href: "/financial", key: "financial", icon: Calculator },
+    { href: "/scenarios", key: "scenarios", icon: GitCompareArrows },
   ]},
-  { group: "Location & Cost", items: [
-    { href: "/location", label: "Location Comparison", icon: MapPin },
-    { href: "/nonlinear", label: "Nonlinear Cost Analysis", icon: Sigma },
+  { group: "locationCost", items: [
+    { href: "/location", key: "location", icon: MapPin },
+    { href: "/nonlinear", key: "nonlinear", icon: Sigma },
   ]},
-  { group: "Scheduling", items: [
-    { href: "/scheduling", label: "Scheduling Studio", icon: CalendarRange },
-    { href: "/gantt", label: "Gantt Chart", icon: BarChart3 },
-    { href: "/network", label: "Network Diagram", icon: Share2 },
-    { href: "/pert", label: "PERT Analysis", icon: Gauge },
-    { href: "/crashing", label: "Time Crashing", icon: Timer },
+  { group: "scheduling", items: [
+    { href: "/scheduling", key: "scheduling", icon: CalendarRange },
+    { href: "/gantt", key: "gantt", icon: BarChart3 },
+    { href: "/network", key: "network", icon: Share2 },
+    { href: "/pert", key: "pert", icon: Gauge },
+    { href: "/crashing", key: "crashing", icon: Timer },
   ]},
-  { group: "Assurance", items: [
-    { href: "/risk", label: "Risk Analysis", icon: ShieldAlert },
-    { href: "/report", label: "Final Feasibility Report", icon: FileText },
+  { group: "assurance", items: [
+    { href: "/risk", key: "risk", icon: ShieldAlert },
+    { href: "/report", key: "report", icon: FileText },
   ]},
 ];
+
+/** العربية | English segmented switcher — shown in the header so it is
+ *  easy to find in both locales and on small screens. */
+function LanguageSwitcher() {
+  const { locale, setLocale, t } = useLocale();
+  const options: { value: Locale; label: string }[] = [
+    { value: "ar", label: t.common.languageAr },
+    { value: "en", label: t.common.languageEn },
+  ];
+  return (
+    <div
+      className="flex shrink-0 items-center rounded-md border border-border bg-surface p-0.5"
+      role="group"
+      aria-label={t.common.languageLabel}
+    >
+      <Languages className="ms-1.5 h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          onClick={() => setLocale(o.value)}
+          aria-pressed={locale === o.value}
+          lang={o.value}
+          className={`rounded px-2.5 py-1 text-caption font-semibold transition-colors ${
+            locale === o.value ? "bg-primary text-white" : "text-muted hover:text-ink"
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { study, setStudy, exportJSON, importJSON, resetToBaseline } = useStudy();
+  const { t } = useLocale();
   const active = study.scenarios.find((s) => s.id === study.activeScenarioId) ?? study.scenarios[0];
   const gatesPassed = study.gates.filter((g) => g.status !== "pending").length;
   const [importError, setImportError] = useState<string | null>(null);
@@ -56,37 +103,39 @@ export function Shell({ children }: { children: React.ReactNode }) {
       .text()
       .then((text) => {
         const result = importJSON(text);
-        setImportError(result.ok ? null : (result.error ?? "Import failed."));
+        setImportError(
+          result.ok
+            ? null
+            : result.error === "invalid"
+              ? t.common.importErrorInvalid
+              : result.error === "json"
+                ? t.common.importErrorJson
+                : t.common.importErrorGeneric,
+        );
       })
-      .catch(() => setImportError("Could not read the file."));
+      .catch(() => setImportError(t.common.importErrorRead));
   };
 
   const handleReset = (): void => {
-    if (
-      window.confirm(
-        "Reset the study to the approved v1.1 baseline? All edits — scenarios, activities, risks and gate changes — will be lost.",
-      )
-    ) {
+    if (window.confirm(t.common.resetConfirm)) {
       resetToBaseline();
     }
   };
 
   return (
     <div className="flex min-h-screen">
-      <aside className="no-print fixed inset-y-0 left-0 z-20 flex w-64 flex-col bg-navy text-white max-lg:hidden">
-        <div className="flex items-center gap-2.5 border-b border-white/10 px-5 py-4">
-          <span className="flex h-9 w-9 items-center justify-center rounded-md bg-teal text-white">
-            <GraduationCap className="h-5 w-5" />
-          </span>
+      <aside className="no-print fixed inset-y-0 start-0 z-20 flex w-64 flex-col border-e border-border bg-surface max-lg:hidden">
+        <div className="flex items-center gap-2.5 border-b border-border px-5 py-4">
+          <GraduationCap className="h-5 w-5 shrink-0 text-primary" aria-hidden />
           <div>
-            <p className="text-[14px] font-bold leading-tight tracking-wide">SMART ACADEMY</p>
-            <p className="text-[11px] text-white/60">Feasibility Platform · v1.1</p>
+            <p className="text-[14px] font-bold leading-tight text-ink">{t.common.appName}</p>
+            <p className="text-caption text-muted">{t.common.appSubtitle}</p>
           </div>
         </div>
-        <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Main navigation">
+        <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label={t.common.mainNavLabel}>
           {NAV.map((group) => (
             <div key={group.group} className="mb-4">
-              <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">{group.group}</p>
+              <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase text-muted ltr:tracking-[0.16em]">{t.nav.groups[group.group]}</p>
               <ul className="space-y-0.5">
                 {group.items.map((item) => {
                   const isActive = pathname === item.href || (item.href === "/overview" && pathname === "/");
@@ -96,12 +145,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       <Link
                         href={item.href}
                         aria-current={isActive ? "page" : undefined}
-                        className={`flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] font-medium transition-colors ${
-                          isActive ? "bg-teal text-white" : "text-white/75 hover:bg-white/10 hover:text-white"
+                        className={`flex items-center gap-2.5 rounded-md border-s-2 px-2.5 py-2 text-[13px] font-medium transition-colors ${
+                          isActive
+                            ? "border-s-primary bg-primary-50 text-primary"
+                            : "border-s-transparent text-ink-soft hover:bg-bg hover:text-ink"
                         }`}
                       >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        {item.label}
+                        <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                        {t.nav.items[item.key]}
                       </Link>
                     </li>
                   );
@@ -110,47 +161,47 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
           ))}
         </nav>
-        <div className="border-t border-white/10 px-4 py-3.5 text-[12px]">
-          <label htmlFor="scenario-switch" className="mb-1 block font-semibold text-white/60">Active scenario</label>
+        <div className="border-t border-border px-4 py-3.5 text-[12px]">
+          <label htmlFor="scenario-switch" className="mb-1 block font-semibold text-muted">{t.common.activeScenario}</label>
           <select
             id="scenario-switch"
             value={study.activeScenarioId}
             onChange={(e) => setStudy((s) => ({ ...s, activeScenarioId: e.target.value }))}
-            className="w-full rounded-md border border-white/20 bg-navy-800 px-2.5 py-2 text-[13px] font-semibold text-white outline-none focus:border-teal"
+            className="w-full rounded-md border border-border bg-surface px-2.5 py-2 text-[13px] font-semibold text-ink outline-none focus:border-primary"
           >
             {study.scenarios.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
             ))}
           </select>
-          <p className="mt-2.5 leading-relaxed text-white/55">
-            Validation gates: {gatesPassed} / {study.gates.length} passed or accepted
+          <p className="mt-2.5 leading-relaxed text-muted">
+            {t.common.gatesStatus(gatesPassed, study.gates.length)}
           </p>
-          <p className="mt-1 inline-block rounded bg-gold/20 px-2 py-0.5 font-semibold text-gold">
-            DRAFT — assumptions unvalidated
+          <p className="mt-1 inline-block rounded border border-warning-border bg-warning-bg px-2 py-0.5 font-semibold text-warning">
+            {t.common.draftBadge}
           </p>
-          <div className="mt-3 border-t border-white/10 pt-3">
-            <p className="mb-2 font-semibold text-white/60">Study file</p>
+          <div className="mt-3 border-t border-border pt-3">
+            <p className="mb-2 font-semibold text-muted">{t.common.studyFile}</p>
             <div className="flex flex-col gap-1.5">
               <button
                 type="button"
                 onClick={exportJSON}
-                className="flex items-center justify-center gap-2 rounded-md bg-white/10 px-2.5 py-1.5 text-[12px] font-semibold text-white/90 transition-colors hover:bg-white/20"
+                className="flex items-center justify-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 text-[12px] font-semibold text-ink transition-colors hover:bg-bg"
               >
-                <Download className="h-3.5 w-3.5" /> Export study (JSON)
+                <Download className="h-3.5 w-3.5" aria-hidden /> {t.common.exportStudy}
               </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex items-center justify-center gap-2 rounded-md bg-white/10 px-2.5 py-1.5 text-[12px] font-semibold text-white/90 transition-colors hover:bg-white/20"
+                className="flex items-center justify-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 text-[12px] font-semibold text-ink transition-colors hover:bg-bg"
               >
-                <Upload className="h-3.5 w-3.5" /> Import study (JSON)
+                <Upload className="h-3.5 w-3.5" aria-hidden /> {t.common.importStudy}
               </button>
               <button
                 type="button"
                 onClick={handleReset}
-                className="flex items-center justify-center gap-2 rounded-md bg-white/5 px-2.5 py-1.5 text-[12px] font-semibold text-white/70 transition-colors hover:bg-white/15 hover:text-white"
+                className="flex items-center justify-center gap-2 rounded-md px-2.5 py-1.5 text-[12px] font-semibold text-muted transition-colors hover:bg-bg hover:text-ink"
               >
-                <RotateCcw className="h-3.5 w-3.5" /> Reset to baseline
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden /> {t.common.resetBaseline}
               </button>
             </div>
             <input
@@ -158,14 +209,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
               type="file"
               accept="application/json,.json"
               className="hidden"
-              aria-label="Import study JSON file"
+              aria-label={t.common.importFileLabel}
               onChange={(e) => {
                 handleImportFile(e.target.files?.[0]);
                 e.target.value = "";
               }}
             />
             {importError && (
-              <p role="alert" className="mt-2 text-[12px] font-medium leading-snug text-red-300">
+              <p role="alert" className="mt-2 text-[12px] font-medium leading-snug text-danger">
                 {importError}
               </p>
             )}
@@ -173,41 +224,42 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
-        <header className="no-print sticky top-0 z-10 border-b border-line bg-white/95 backdrop-blur">
+      <div className="flex min-w-0 flex-1 flex-col lg:ps-64">
+        <header className="no-print sticky top-0 z-10 border-b border-border bg-surface">
           <div className="flex items-center justify-between gap-3 px-5 py-3 lg:px-8">
             <div className="flex min-w-0 items-center gap-3">
-              <span className="flex h-8 w-8 items-center justify-center rounded-md bg-navy text-white lg:hidden">
-                <GraduationCap className="h-4 w-4" />
-              </span>
+              <GraduationCap className="h-5 w-5 shrink-0 text-primary lg:hidden" aria-hidden />
               <div className="min-w-0">
-                <p className="truncate text-[14px] font-semibold text-navy">{study.title}</p>
-                <p className="text-[12px] text-slate-custom">
-                  {active ? `${active.name} scenario` : ""} · All figures recompute live from the assumption store
+                <p className="truncate text-[14px] font-semibold text-ink">{study.title}</p>
+                <p className="text-[12px] text-muted">
+                  {active ? t.common.scenarioLabel(active.name) : ""} · {t.common.headerSubtitle}
                 </p>
               </div>
             </div>
-            <nav className="flex items-center gap-1 overflow-x-auto lg:hidden" aria-label="Mobile navigation">
+            <nav className="flex items-center gap-1 overflow-x-auto lg:hidden" aria-label={t.common.mobileNavLabel}>
               {NAV.flatMap((g) => g.items).map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
                   className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-[12px] font-semibold ${
-                    pathname === item.href ? "bg-teal text-white" : "text-navy-700 hover:bg-navy-50"
+                    pathname === item.href ? "bg-primary text-white" : "text-ink-soft hover:bg-bg"
                   }`}
                 >
-                  {item.label}
+                  {t.nav.items[item.key]}
                 </Link>
               ))}
             </nav>
-            <span className="hidden shrink-0 rounded-full border border-gold/50 bg-gold-100 px-3 py-1 text-[12px] font-semibold text-[#7a5f06] md:inline-block">
-              DRAFT — assumptions unvalidated
-            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="hidden rounded border border-warning-border bg-warning-bg px-3 py-1 text-[12px] font-semibold text-warning md:inline-block">
+                {t.common.draftBadge}
+              </span>
+              <LanguageSwitcher />
+            </div>
           </div>
         </header>
         <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-6 lg:px-8">{children}</main>
-        <footer className="no-print border-t border-line px-5 py-4 text-center text-[12px] text-slate-custom lg:px-8">
-          Smart Academy — Interactive Feasibility Study Platform · Blueprint v1.1 · Operating profit is pre-tax, pre-depreciation · Market facts are sourced (S1–S8); all other figures are editable assumptions.
+        <footer className="no-print border-t border-border px-5 py-4 text-center text-[12px] text-muted lg:px-8">
+          {t.common.footerNote}
         </footer>
       </div>
     </div>

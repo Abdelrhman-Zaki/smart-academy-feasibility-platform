@@ -1,9 +1,11 @@
 "use client";
 /**
- * Module 1 — Executive Overview.
- * Live KPI dashboard for the ACTIVE scenario. Every figure is derived
- * from the shared study state through the calculation engines — nothing
- * is hardcoded. Operating profit is pre-tax, pre-depreciation.
+ * Module 1 — Executive Overview (redesigned).
+ * Reading order: verdict + gates first, then a structured financial
+ * summary (a table, not a wall of KPI cards), the cash-flow chart,
+ * schedule, top risks, and the 3-year summary. No KPI wall, no
+ * repeated DRAFT (the shell already shows it). Every figure is derived
+ * from the shared study state through the calculation engines.
  */
 import Link from "next/link";
 import { useMemo } from "react";
@@ -14,11 +16,11 @@ import {
   Card,
   DataTable,
   EvidenceBadge,
-  Kpi,
   PageHeader,
 } from "@/components/ui";
 import { ProfitCashFlowChart } from "@/components/charts";
 import { useStudy } from "@/lib/store";
+import { useLocale } from "@/lib/i18n";
 import {
   breakEven,
   contributionPerEnrolment,
@@ -35,10 +37,30 @@ import {
 } from "@/lib/engines/finance";
 import { computeCPM, computePERT, validateActivities } from "@/lib/engines/scheduling";
 import { riskScore } from "@/lib/engines/risk";
-import { formatEGP, formatNumber, formatPct, riskBand } from "@/lib/types";
+import { riskBand } from "@/lib/types";
+
+/** One row of the financial summary: label (start), value (end, tabular), note. */
+function SummaryRow({ label, value, note, strong }: {
+  label: string;
+  value: string;
+  note?: string;
+  strong?: boolean;
+}) {
+  return (
+    <tr className="border-b border-border last:border-0">
+      <th scope="row" className={`py-2.5 pe-3 text-start text-body font-medium text-ink ${strong ? "font-semibold" : ""}`}>
+        {label}
+        {note && <span className="block text-caption font-normal text-muted">{note}</span>}
+      </th>
+      <td className={`tnum whitespace-nowrap py-2.5 text-end text-body text-ink ${strong ? "font-bold" : ""}`}>{value}</td>
+    </tr>
+  );
+}
 
 export default function OverviewPage() {
   const { study } = useStudy();
+  const { t, formatNumber, formatCurrencyEGP, formatPercent } = useLocale();
+  const b = t.business.overview;
   const active =
     study.scenarios.find((s) => s.id === study.activeScenarioId) ?? study.scenarios[0];
   const inputs = active?.inputs;
@@ -69,11 +91,7 @@ export default function OverviewPage() {
   );
 
   if (!inputs || !active) {
-    return (
-      <Callout tone="danger" title="No active scenario">
-        The study has no scenario to display. Reset the study to the approved baseline from the Final Report page.
-      </Callout>
-    );
+    return <Callout tone="danger" title={b.noScenarioTitle}>{b.noScenarioBody}</Callout>;
   }
 
   const fixed = fixedCostPerMonth(inputs);
@@ -92,212 +110,215 @@ export default function OverviewPage() {
   const gross = grossRatio(years.totalProfit, inputs.investment);
   const gatesDone = study.gates.filter((g) => g.status !== "pending").length;
   const gatesTotal = study.gates.length;
+  const names = t.business.scenarioNames;
+  const scenarioDisplay =
+    active.id === "conservative" ? names.conservative : active.id === "base" ? names.base : active.id === "optimistic" ? names.optimistic : active.name;
+  const beText = be.defined
+    ? `${formatNumber(be.thresholdCeil)} ${b.perMonth}`
+    : b.recommendationBeNone;
+  const paybackText = payback !== null
+    ? `${formatNumber(payback, 1)} ${b.months}`
+    : b.recommendationPaybackNone;
+  const gateStatus = (status: string) =>
+    status === "pending" ? b.gateStatusPending : status === "passed" ? b.gateStatusPassed : b.gateStatusAccepted;
+  const riskBandLabel = (score: number) => {
+    const band = riskBand(score);
+    return band === "High" ? b.riskBandHigh : band === "Medium" ? b.riskBandMedium : b.riskBandLow;
+  };
 
   return (
     <>
       <PageHeader
-        eyebrow="Module 1 · Executive Overview"
-        title="Executive Overview"
-        description="The whole study at a glance. Every figure below is computed live from the active scenario's assumptions — change an assumption in the Financial Simulator and this dashboard moves with it."
-        actions={
-          <>
-            <Badge tone="navy">Active scenario: {active.name}</Badge>
-            <Badge tone="gold">DRAFT — assumptions unvalidated</Badge>
-          </>
-        }
+        eyebrow={b.eyebrow}
+        title={b.title}
+        description={b.description}
+        actions={<Badge tone="navy">{b.activeScenario(scenarioDisplay)}</Badge>}
       />
 
-      <div className="mb-5">
-        <Callout tone="warning" title="DRAFT — ASSUMPTIONS UNVALIDATED">
-          Recommendation: <strong>CONDITIONALLY FEASIBLE</strong> — proceed to the validation gates.
-          No investment decision should be taken until gates G-1–G-5 pass or are explicitly accepted by the owner.
-          The business case stands or falls on enrolment: the 220 paid enrolments / month Year-1 figure is an
-          assumption until the demand experiment (Gate G-4) validates it.{" "}
-          <Link href="/report" className="font-semibold text-teal-700 underline">
-            Review the gates in the Final Report
-          </Link>
-          .
-        </Callout>
-      </div>
-
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
-        <Kpi label="Business investment (I₀)" value={formatEGP(inputs.investment)} sub="One-off, excl. platform build budget" tone="navy" />
-        <Kpi label="Monthly revenue (Year 1)" value={formatEGP(monthRevenue)} sub={`${formatNumber(x1)} paid enrolments × ${formatEGP(inputs.price)}`} tone="teal" />
-        <Kpi label="Monthly fixed cost" value={formatEGP(fixed)} sub="Staff, hosting, marketing, admin, other" tone="navy" />
-        <Kpi label="Monthly variable cost" value={formatEGP(monthVariable)} sub={`${formatEGP(v, 2)} per enrolment × ${formatNumber(x1)}`} tone="navy" />
-        <Kpi label="Total operating cost / mo" value={formatEGP(monthTotal)} sub="Fixed + variable" tone="navy" />
-        <Kpi
-          label="Operating profit / mo"
-          value={formatEGP(monthProfit)}
-          sub="Pre-tax, pre-depreciation"
-          tone={monthProfit >= 0 ? "green" : "accent"}
-        />
-        <Kpi
-          label="Break-even enrolments"
-          value={be.defined ? `${formatNumber(be.thresholdCeil)} / mo` : "—"}
-          sub={be.defined ? `Continuous ${formatNumber(be.continuous, 2)} · ${formatEGP(be.revenue)} revenue` : be.reason}
-          tone="teal"
-        />
-        <Kpi
-          label="Payback period"
-          value={payback !== null ? `${formatNumber(payback, 1)} months` : "Not recovered"}
-          sub={payback !== null ? "Formula-driven from monthly cash flow" : "Not recovered within 36 months"}
-          tone="teal"
-        />
-        <Kpi
-          label="Net ROI (simple, 3-year)"
-          value={Number.isFinite(roi) ? formatPct(roi) : "—"}
-          sub={`Gross ratio ${Number.isFinite(gross) ? formatPct(gross) : "—"} (not net ROI)`}
-          tone="gold"
-        />
-        <Kpi
-          label="Year-1 operating profit"
-          value={formatEGP(years.years[0]?.profit ?? 0)}
-          sub={`3-year operating profit ${formatEGP(years.totalProfit)}`}
-          tone="green"
-        />
-        <Kpi
-          label="Contribution / enrolment"
-          value={formatEGP(contribution, 2)}
-          sub={`Variable cost ${formatEGP(v, 2)} · fee-linked`}
-          tone="navy"
-        />
-        <Kpi
-          label="Project duration (build)"
-          value={schedule.cpm ? `${formatNumber(schedule.cpm.projectDuration)} days` : "—"}
-          sub={schedule.cpm ? `Critical path: ${schedule.cpm.criticalPaths[0]?.join("–") ?? "—"}` : "Schedule invalid — see Scheduling Studio"}
-          tone="navy"
-        />
-      </div>
-
+      {/* 1 — Verdict + gates: the decision first, before any number. */}
       <div className="mb-5 grid gap-5 lg:grid-cols-2">
-        <Card
-          title="Monthly operating profit & cumulative cash — 36 months"
-          subtitle={`${active.name} scenario · cumulative cash starts at −I₀ (${formatEGP(inputs.investment)}) in Month 0`}
-        >
-          <ProfitCashFlowChart months={cashflow} />
-          <p className="mt-2 text-[12px] text-slate-custom">
-            Monthly profit is operating profit (pre-tax, pre-depreciation). Payback is the first month cumulative
-            cash reaches zero, interpolated within that month:{" "}
-            {payback !== null ? `${formatNumber(payback, 2)} months` : "not recovered within the 36-month horizon"}.
+        <Card title={b.verdictTitle}>
+          <p className="text-body font-semibold text-ink">{b.verdictRecommendation}</p>
+          <p className="mt-1.5 text-body leading-relaxed text-ink-soft">{b.verdictBody}</p>
+          <p className="mt-3">
+            <Link href="/report" className="text-body font-semibold text-primary underline">
+              {b.verdictGatesLink}
+            </Link>
           </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link href="/financial">
+              <Button variant="primary">{b.openFinancial}</Button>
+            </Link>
+            <Link href="/scenarios">
+              <Button variant="secondary">{b.compareScenarios}</Button>
+            </Link>
+            <Link href="/risk">
+              <Button variant="secondary">{b.reviewRisks}</Button>
+            </Link>
+          </div>
         </Card>
 
-        <Card title="Feasibility status" subtitle="What has to happen before this becomes a decision">
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[14px] font-semibold text-navy">Recommendation</p>
-                <p className="text-[13px] leading-relaxed text-slate-custom">
-                  Conditionally feasible on {active.name} assumptions. The {active.name} case breaks even at{" "}
-                  {be.defined ? `${be.thresholdCeil} paid enrolments / month` : "no break-even (contribution ≤ 0)"}{" "}
-                  and recovers the investment in{" "}
-                  {payback !== null ? `about ${formatNumber(payback, 1)} months` : "more than 36 months"}.
-                </p>
-              </div>
-              <Badge tone="gold">Conditional</Badge>
-            </div>
-            <div>
-              <p className="text-[14px] font-semibold text-navy">
-                Validation gates — {gatesDone} of {gatesTotal} passed or accepted
-              </p>
-              <ul className="mt-2 space-y-1.5">
-                {study.gates.map((g) => (
-                  <li key={g.id} className="flex items-center gap-2 text-[13px]">
-                    <span
-                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
-                        g.status === "pending" ? "bg-gold-100 text-[#7a5f06]" : "bg-green-100 text-green"
-                      }`}
-                    >
-                      {g.status === "pending" ? "!" : "✓"}
-                    </span>
-                    <span className="font-medium text-navy">
-                      {g.id} — {g.name}
-                    </span>
-                    <span className="text-slate-custom">({g.status})</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div className="flex flex-wrap gap-2 pt-1">
-              <Link href="/financial">
-                <Button variant="primary">Open Financial Simulator</Button>
-              </Link>
-              <Link href="/scenarios">
-                <Button variant="secondary">Compare scenarios</Button>
-              </Link>
-              <Link href="/risk">
-                <Button variant="secondary">Review risks</Button>
-              </Link>
-            </div>
+        <Card title={b.feasibilityTitle} subtitle={b.feasibilitySubtitle}>
+          <p className="text-body font-semibold text-ink">{b.recommendationLabel}</p>
+          <p className="mt-1 text-body leading-relaxed text-ink-soft">
+            {b.recommendationBody(scenarioDisplay, beText, paybackText)}
+          </p>
+          <p className="mt-4 text-subsection font-semibold text-ink">
+            {b.gatesTitle(gatesDone, gatesTotal)}
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {study.gates.map((g) => (
+              <li key={g.id} className="flex items-center gap-2 text-body">
+                <span
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-caption font-bold ${
+                    g.status === "pending" ? "bg-warning-bg text-warning" : "bg-success-bg text-success"
+                  }`}
+                  aria-hidden="true"
+                >
+                  {g.status === "pending" ? "!" : "✓"}
+                </span>
+                <span className="font-medium text-ink">
+                  {g.id} — {g.name}
+                </span>
+                <span className="text-muted">({gateStatus(g.status)})</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+
+      {/* 2 — Financial summary as a structured table, not 12 KPI boxes. */}
+      <div className="mb-5">
+        <Card title={b.financialTitle} subtitle={b.financialSubtitle}>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <tbody>
+                <SummaryRow label={b.rowInvestment} value={formatCurrencyEGP(inputs.investment)} note={b.rowInvestmentNote} />
+                <SummaryRow
+                  label={b.rowMonthRevenue}
+                  value={formatCurrencyEGP(monthRevenue)}
+                  note={`${formatNumber(x1)} × ${formatCurrencyEGP(inputs.price)}`}
+                />
+                <SummaryRow label={b.rowMonthFixed} value={formatCurrencyEGP(fixed)} note={b.rowMonthFixedNote} />
+                <SummaryRow
+                  label={b.rowMonthVariable}
+                  value={formatCurrencyEGP(monthVariable)}
+                  note={`${formatCurrencyEGP(v, 2)} × ${formatNumber(x1)}`}
+                />
+                <SummaryRow label={b.rowMonthTotal} value={formatCurrencyEGP(monthTotal)} />
+                <SummaryRow label={b.rowMonthProfit} value={formatCurrencyEGP(monthProfit)} note={b.rowMonthProfitNote} strong />
+                <SummaryRow label={b.rowContribution} value={formatCurrencyEGP(contribution, 2)} />
+                <SummaryRow
+                  label={b.rowBreakEven}
+                  value={be.defined ? `${formatNumber(be.thresholdCeil)} ${b.perMonth}` : "—"}
+                  note={be.defined ? b.rowBreakEvenNote(formatNumber(be.continuous, 2), formatCurrencyEGP(be.revenue)) : b.rowBreakEvenNone}
+                />
+                <SummaryRow
+                  label={b.rowPayback}
+                  value={payback !== null ? `${formatNumber(payback, 1)} ${b.months}` : b.notRecovered}
+                  note={payback !== null ? b.rowPaybackNote : b.rowPaybackNone}
+                />
+                <SummaryRow
+                  label={b.rowRoiNet}
+                  value={Number.isFinite(roi) ? formatPercent(roi) : "—"}
+                  note={b.rowRoiGrossNote(Number.isFinite(gross) ? formatPercent(gross) : "—")}
+                />
+                <SummaryRow
+                  label={b.rowY1Profit}
+                  value={formatCurrencyEGP(years.years[0]?.profit ?? 0)}
+                  note={b.rowY3ProfitNote(formatCurrencyEGP(years.totalProfit))}
+                />
+                <SummaryRow
+                  label={b.rowDuration}
+                  value={schedule.cpm ? `${formatNumber(schedule.cpm.projectDuration)} ${b.scheduleDays}` : "—"}
+                  note={schedule.cpm ? b.rowDurationNote(schedule.cpm.criticalPaths[0]?.join("–") ?? "—") : b.rowDurationInvalid}
+                />
+              </tbody>
+            </table>
           </div>
         </Card>
       </div>
 
+      {/* 3 — Cash flow: dual-axis chart with payback marked. */}
+      <div className="mb-5">
+        <Card
+          title={b.chartTitle}
+          subtitle={b.chartSubtitle(scenarioDisplay, formatCurrencyEGP(inputs.investment))}
+        >
+          <ProfitCashFlowChart months={cashflow} payback={payback} />
+          <p className="mt-2 text-caption text-muted">
+            {b.chartNote(payback !== null ? `${formatNumber(payback, 2)} ${b.months}` : b.chartNoteNone)}
+          </p>
+          <p className="mt-1 text-caption text-muted">{b.chartSeparateNote}</p>
+        </Card>
+      </div>
+
       <div className="mb-5 grid gap-5 lg:grid-cols-2">
         <Card
-          title="Schedule — platform build (A–K)"
-          subtitle="Computed by the CPM engine from the shared activity model"
+          title={b.scheduleTitle}
+          subtitle={b.scheduleSubtitle}
           action={
             <Link href="/scheduling">
-              <Button variant="ghost">Scheduling Studio →</Button>
+              <Button variant="ghost">{b.schedulingStudio}</Button>
             </Link>
           }
         >
           {schedule.cpm && schedule.pert ? (
-            <div className="space-y-2 text-[14px]">
-              <p>
-                <span className="font-semibold text-navy">Deterministic duration: </span>
-                {formatNumber(schedule.cpm.projectDuration)} working days
-              </p>
-              <p>
-                <span className="font-semibold text-navy">Critical path: </span>
-                {schedule.cpm.criticalPaths.map((p) => p.join(" – ")).join(" | ")}
-              </p>
-              <p>
-                <span className="font-semibold text-navy">PERT expected duration: </span>
-                {formatNumber(schedule.pert.criticalPathTe, 2)} days (σ{" "}
-                {formatNumber(schedule.pert.projectSigma, 2)})
-              </p>
-              <p>
-                <span className="font-semibold text-navy">P(finish within 75 days): </span>
-                {formatPct(schedule.pert.completionProbability(75))}
-              </p>
-              <p className="text-[13px] text-slate-custom">
-                Slacks: C {formatNumber(schedule.cpm.byId["C"]?.slack ?? 0)}, F{" "}
+            <dl className="space-y-2 text-body">
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="font-semibold text-ink">{b.scheduleDuration}</dt>
+                <dd>{formatNumber(schedule.cpm.projectDuration)} {b.scheduleDays}</dd>
+              </div>
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="font-semibold text-ink">{b.scheduleCritical}</dt>
+                <dd>{schedule.cpm.criticalPaths.map((p) => p.join(" – ")).join(" | ")}</dd>
+              </div>
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="font-semibold text-ink">{b.schedulePert}</dt>
+                <dd>
+                  {formatNumber(schedule.pert.criticalPathTe, 2)} (σ{" "}
+                  {formatNumber(schedule.pert.projectSigma, 2)})
+                </dd>
+              </div>
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="font-semibold text-ink">{b.scheduleProb75}</dt>
+                <dd>{formatPercent(schedule.pert.completionProbability(75))}</dd>
+              </div>
+              <p className="text-supporting text-muted">
+                {b.scheduleSlacks} C {formatNumber(schedule.cpm.byId["C"]?.slack ?? 0)}, F{" "}
                 {formatNumber(schedule.cpm.byId["F"]?.slack ?? 0)}, H{" "}
-                {formatNumber(schedule.cpm.byId["H"]?.slack ?? 0)} days. All other activities are critical.
+                {formatNumber(schedule.cpm.byId["H"]?.slack ?? 0)}
               </p>
-            </div>
+            </dl>
           ) : (
-            <Callout tone="danger" title="Schedule cannot be computed">
-              {schedule.issues.map((i) => i.message).join(" ")} Fix the activity set in the Scheduling Studio.
+            <Callout tone="danger" title={b.scheduleInvalidTitle}>
+              {schedule.issues.map((i) => i.message).join(" ")} {b.scheduleInvalidBody}
             </Callout>
           )}
         </Card>
 
         <Card
-          title="Top risks"
-          subtitle="Highest P × I scores from the risk register"
+          title={b.risksTitle}
+          subtitle={b.risksSubtitle}
           action={
             <Link href="/risk">
-              <Button variant="ghost">Risk Analysis →</Button>
+              <Button variant="ghost">{b.riskAnalysis}</Button>
             </Link>
           }
         >
           <ul className="space-y-3">
             {topRisks.map((r) => (
-              <li key={r.id} className="flex items-start justify-between gap-3 border-b border-navy-100 pb-3 last:border-0 last:pb-0">
-                <div>
-                  <p className="text-[14px] font-medium text-navy">
+              <li key={r.id} className="flex items-start justify-between gap-3 border-b border-border pb-3 last:border-0 last:pb-0">
+                <div className="min-w-0">
+                  <p className="text-body font-medium text-ink">
                     {r.id} — {r.title}
                   </p>
-                  <p className="mt-0.5 text-[13px] text-slate-custom">
-                    Owner: {r.owner} · Mitigation: {r.mitigation}
+                  <p className="mt-0.5 text-supporting leading-relaxed text-muted">
+                    {b.riskOwner} {r.owner} · {b.riskMitigation} {r.mitigation}
                   </p>
                 </div>
                 <Badge tone={riskBand(r.score) === "High" ? "accent" : riskBand(r.score) === "Medium" ? "gold" : "neutral"}>
-                  {r.score} · {riskBand(r.score)}
+                  {r.score} · {riskBandLabel(r.score)}
                 </Badge>
               </li>
             ))}
@@ -305,36 +326,32 @@ export default function OverviewPage() {
         </Card>
       </div>
 
-      <Card
-        title="Evidence vs assumptions on this page"
-        subtitle="The platform never presents an assumption as a verified fact"
-      >
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px]">
+      <Card title={b.evidenceTitle} subtitle={b.evidenceSubtitle}>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-body">
           <span className="flex items-center gap-2">
-            <EvidenceBadge kind="evidence" /> Market facts (28.9m students, internet use) — sourced S1–S8
+            <EvidenceBadge kind="evidence" /> {b.evidenceMarket}
           </span>
           <span className="flex items-center gap-2">
-            <EvidenceBadge kind="assumption" /> Price, enrolments, costs, fee rate — illustrative until gates G-1–G-5 pass
+            <EvidenceBadge kind="assumption" /> {b.evidenceAssumptions}
           </span>
           <span className="flex items-center gap-2">
-            <EvidenceBadge kind="assumption" /> Benefit per day saved ({formatEGP(study.benefitPerDay)}) — owner-set, OD-09
+            <EvidenceBadge kind="assumption" /> {b.evidenceBenefit(formatCurrencyEGP(study.benefitPerDay))}
           </span>
         </div>
         <div className="mt-4">
           <DataTable
-            headers={["Year", "Paid enrolments / mo", "Revenue", "Total cost", "Operating profit (pre-tax, pre-depr.)"]}
+            headers={[b.yearHeader, b.enrolmentsHeader, b.revenueHeader, b.totalCostHeader, b.profitHeader]}
             rows={years.years.map((y) => [
-              `Year ${y.year}`,
-              formatNumber(y.enrolmentsPerMonth, y.enrolmentsPerMonth % 1 === 0 ? 0 : 1),
-              formatEGP(y.revenue),
-              formatEGP(y.totalCost),
-              formatEGP(y.profit),
+              b.yearLabel(y.year),
+              <span key="e" className="whitespace-nowrap">{formatNumber(y.enrolmentsPerMonth, y.enrolmentsPerMonth % 1 === 0 ? 0 : 1)}</span>,
+              <span key="r" className="whitespace-nowrap">{formatCurrencyEGP(y.revenue)}</span>,
+              <span key="c" className="whitespace-nowrap">{formatCurrencyEGP(y.totalCost)}</span>,
+              <span key="p" className="whitespace-nowrap">{formatCurrencyEGP(y.profit)}</span>,
             ])}
-            caption={`${active.name} scenario — 3-year summary. Monthly profit at Year-1 volume: ${formatEGP(monthProfit)}.`}
+            caption={b.yearsCaption(active.name, formatCurrencyEGP(monthProfit))}
           />
-          <p className="mt-2 text-[12px] text-slate-custom">
-            Monthly profit check: {formatEGP(monthRevenue)} revenue − {formatEGP(monthTotal)} total cost ={" "}
-            {formatEGP(monthProfit)} (Year-1 volume, {formatNumber(x1)} enrolments).
+          <p className="mt-2 text-caption text-muted">
+            {b.monthlyCheck(formatCurrencyEGP(monthRevenue), formatCurrencyEGP(monthTotal), formatCurrencyEGP(monthProfit), formatNumber(x1))}
           </p>
         </div>
       </Card>

@@ -6,30 +6,39 @@
  * site-selection exercise in its original units (USD, m³, km); (c) the
  * Lecture 6 taxi operating-cost example (LE), with the board's arithmetic
  * discrepancies shown next to the corrected recomputation.
+ *
+ * Redesign: a decision summary leads the business section (cheapest site,
+ * saving, crossover verdict); both crossover charts mark their crossover
+ * point with a reference line + dot and carry a Y-axis unit; engine
+ * English strings (crossover reasons, taxi discrepancies) are re-derived
+ * in the active locale; "Load Lecture 6 example" asks first.
  */
 import { useMemo, useState } from "react";
 import {
-  CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  CartesianGrid, Legend, Line, LineChart, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import type { ClassroomSite, LocationSite, TaxiInputs } from "@/lib/types";
 import { useStudy } from "@/lib/store";
+import { useLocale } from "@/lib/i18n";
 import {
   businessCrossover, businessSiteTotals, classroomCrossover, classroomSiteTotals,
   compareBusinessSites, compareClassroomSites, taxiAnalysis,
   validateBusinessSite, validateClassroomSite, validateTaxiInputs,
 } from "@/lib/engines/location";
-import { formatEGP, formatNumber } from "@/lib/types";
 import {
   Badge, Button, Callout, Card, DataTable, Field, Kpi, NumberInput, PageHeader, TextInput,
 } from "@/components/ui";
 import { LECTURE6_SITES } from "@/lib/data/baseline";
 
-const usd = (n: number, d = 0): string => `$${formatNumber(n, d)}`;
-const le = (n: number, d = 0): string => `${formatNumber(n, d)} LE`;
-
 export default function LocationPage() {
   const { study, setStudy } = useStudy();
+  const { t, formatNumber, formatCurrencyEGP } = useLocale();
   const [deleteSiteId, setDeleteSiteId] = useState<string | null>(null);
+  const [confirmLoad, setConfirmLoad] = useState(false);
+  const loc = t.academic.location;
+
+  const usd = (n: number, d = 0): string => `$${formatNumber(n, d)}`;
+  const le = (n: number, d = 0): string => `${formatNumber(n, d)} LE`;
 
   /* ---------------- (a) Business sites ---------------- */
   const sites = study.locationSites;
@@ -66,6 +75,21 @@ export default function LocationPage() {
     return rows;
   }, [sites]);
 
+  /** Localised "no crossover" reason, re-derived from the site inputs. */
+  const businessNoCrossover = (): string => {
+    if (!sites[0] || !sites[1]) return loc.noCrossoverFallback;
+    const a = sites[0];
+    const b = sites[1];
+    if (a.periodMonths !== b.periodMonths) return loc.noCrossoverPeriods;
+    const rateA = a.distanceKm * a.costPerKm;
+    const rateB = b.distanceKm * b.costPerKm;
+    if (rateA === rateB) return loc.noCrossoverSameRate;
+    const fixedA = a.rentMonthly + a.securityMonthly + a.operatingMonthly;
+    const fixedB = b.rentMonthly + b.securityMonthly + b.operatingMonthly;
+    const trips = (b.setupCost + a.periodMonths * fixedB - (a.setupCost + a.periodMonths * fixedA)) / (a.periodMonths * (rateA - rateB));
+    return loc.noCrossoverNegative(formatNumber(trips, 2));
+  };
+
   const updateSite = (id: string, patch: Partial<LocationSite>): void => {
     setStudy((s) => ({ ...s, locationSites: s.locationSites.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   };
@@ -73,7 +97,7 @@ export default function LocationPage() {
     const n = sites.length + 1;
     const site: LocationSite = {
       id: `site-${Date.now()}`,
-      name: `Site ${String.fromCharCode(64 + n)} — new`,
+      name: loc.newSiteName(String.fromCharCode(64 + n)),
       setupCost: 0, rentMonthly: 0, securityMonthly: 0, operatingMonthly: 0,
       distanceKm: 0, tripsPerMonth: 40, costPerKm: 12, periodMonths: 12,
     };
@@ -82,6 +106,14 @@ export default function LocationPage() {
   const deleteSite = (id: string): void => {
     setStudy((s) => ({ ...s, locationSites: s.locationSites.filter((x) => x.id !== id) }));
     setDeleteSiteId(null);
+  };
+  const businessFieldLabel = (field: string): string => {
+    const m: Record<string, string> = {
+      setupCost: loc.fields.setup, rentMonthly: loc.fields.rent, securityMonthly: loc.fields.security,
+      operatingMonthly: loc.fields.operating, distanceKm: loc.fields.distance, tripsPerMonth: loc.fields.trips,
+      costPerKm: loc.fields.costPerKm, periodMonths: loc.fields.period,
+    };
+    return m[field] ?? field;
   };
 
   /* ---------------- (b) Lecture 6 classroom sites ---------------- */
@@ -109,11 +141,33 @@ export default function LocationPage() {
     }
     return rows;
   }, [csites]);
+
+  const classroomNoCrossover = (): string => {
+    if (!csites[0] || !csites[1]) return loc.noCrossoverFallback;
+    const a = csites[0];
+    const b = csites[1];
+    const rateA = a.ratePerM3PerKm * a.distanceKm;
+    const rateB = b.ratePerM3PerKm * b.distanceKm;
+    if (rateA === rateB) return loc.classroomNoCrossoverSameRate;
+    const qty = (classroomSiteTotals(b).fixed - classroomSiteTotals(a).fixed) / (rateA - rateB);
+    return loc.classroomNoCrossoverNegative(formatNumber(qty, 0));
+  };
+
   const updateClassroomSite = (id: string, patch: Partial<ClassroomSite>): void => {
     setStudy((s) => ({ ...s, classroomSites: s.classroomSites.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   };
   const loadLecture6 = (): void => {
     setStudy((s) => ({ ...s, classroomSites: LECTURE6_SITES.map((x) => ({ ...x })) }));
+    setConfirmLoad(false);
+  };
+  const classroomFieldLabel = (field: string): string => {
+    const m: Record<string, string> = {
+      distanceKm: loc.classroomFields.distance, quantityM3: loc.classroomFields.quantity,
+      ratePerM3PerKm: loc.classroomFields.rate, setupCost: loc.classroomFields.setup,
+      rentMonthly: loc.classroomFields.rent, rentMonths: loc.classroomFields.rentMonths,
+      securityWeekly: loc.classroomFields.securityWeekly, securityWeeks: loc.classroomFields.securityWeeks,
+    };
+    return m[field] ?? field;
   };
 
   /* ---------------- (c) Taxi ---------------- */
@@ -123,64 +177,104 @@ export default function LocationPage() {
   const updateTaxi = (patch: Partial<TaxiInputs>): void => {
     setStudy((s) => ({ ...s, taxi: { ...s.taxi, ...patch } }));
   };
+  const taxiFieldLabel = (field: string): string => {
+    const m: Record<string, string> = {
+      garageMonthly: loc.taxiFields.garage, insuranceYearly: loc.taxiFields.insurance,
+      depreciationYearly: loc.taxiFields.depreciationYearly, annualKm: loc.taxiFields.annualKm,
+      extraKm: loc.taxiFields.extraKm, gasolinePerKm: loc.taxiFields.gasoline, oilPerKm: loc.taxiFields.oil,
+      tiresPerKm: loc.taxiFields.tires, depreciationPerKm: loc.taxiFields.depreciationPerKm,
+      repairsPerKm: loc.taxiFields.repairs, driverPerKm: loc.taxiFields.driver,
+    };
+    return m[field] ?? field;
+  };
+  const fieldErrorText = (field: string, label: string, message: string): string =>
+    message.includes("cannot be negative")
+      ? t.academic.validation.fieldNegative(label)
+      : t.academic.validation.fieldFinite(label);
+
+  const otherSite = (name: string): string => {
+    if (!sites[0] || !sites[1]) return name;
+    return sites[0].name === name ? sites[1].name : sites[0].name;
+  };
 
   return (
     <>
       <PageHeader
-        eyebrow="Module 6 · Location & Cost Analysis"
-        title="Location Comparison"
-        description="Three separate analyses. The optional physical centre is a business choice in EGP; the Lecture 6 exercises keep their original dollars, cubic metres, kilometres and Egyptian pounds — no currency is ever converted without an explicit rate."
+        eyebrow={loc.eyebrow}
+        title={loc.title}
+        description={loc.description}
       />
+
+      {/* Decision summary — business sites */}
+      <Card title={loc.decisionTitle} className="mb-5">
+        {firstTwo && cheapestBusiness ? (
+          <div className="space-y-1 text-body leading-relaxed text-ink">
+            <p className="font-semibold">
+              {loc.decisionCheaper(cheapestBusiness.name, formatCurrencyEGP(Math.abs(firstTwo.difference)))}
+            </p>
+            <p className="text-ink-soft">
+              {loc.decisionAtBaseline(formatNumber(sites[0]?.tripsPerMonth ?? 0), cheapestBusiness.name)}
+            </p>
+            <p className="text-ink-soft">
+              {crossover && crossover.exists
+                ? loc.decisionCrossover(formatNumber(crossover.tripsPerMonth, 2))
+                : loc.decisionNoCrossover}
+            </p>
+          </div>
+        ) : (
+          <p className="text-body text-muted">{loc.decisionNoSites}</p>
+        )}
+      </Card>
 
       {/* ============ (a) Business ============ */}
       <Card
-        title="A. Optional physical centre — business comparison"
-        subtitle="The online-only business does NOT inherit these costs. A physical centre is an explicit hybrid option, costed here on its own."
-        action={<Button onClick={addSite}>+ Add site</Button>}
+        title={loc.sectionATitle}
+        subtitle={loc.sectionASub}
+        action={<Button onClick={addSite}>{loc.addSite}</Button>}
       >
-        {sites.length === 0 && <p className="text-[13px] text-slate-custom">No sites yet — add one to compare.</p>}
+        {sites.length === 0 && <p className="text-body text-muted">{loc.noSites}</p>}
         <div className="grid gap-4 lg:grid-cols-2">
           {sites.map((s) => {
             const errs = siteErrors.get(s.id) ?? [];
-            const t = siteTotals.get(s.id);
+            const tt = siteTotals.get(s.id);
             return (
-              <div key={s.id} className="rounded-lg border border-line p-4">
+              <div key={s.id} className="rounded-lg border border-border p-4">
                 <div className="mb-3 flex items-start justify-between gap-2">
-                  <TextInput value={s.name} onChange={(v) => updateSite(s.id, { name: v })} ariaLabel={`Name of ${s.id}`} />
-                  {cheapestBusiness?.id === s.id && <Badge tone="teal">Cheapest</Badge>}
+                  <TextInput value={s.name} onChange={(v) => updateSite(s.id, { name: v })} ariaLabel={loc.siteNameLabel(s.id)} />
+                  {cheapestBusiness?.id === s.id && <Badge tone="teal">{t.academic.common.cheapest}</Badge>}
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="Setup (one-off, EGP)"><NumberInput value={s.setupCost} min={0} step={1000} onChange={(v) => updateSite(s.id, { setupCost: v })} ariaLabel="Setup cost" /></Field>
-                  <Field label="Rent / month (EGP)"><NumberInput value={s.rentMonthly} min={0} step={1000} onChange={(v) => updateSite(s.id, { rentMonthly: v })} ariaLabel="Monthly rent" /></Field>
-                  <Field label="Security / month (EGP)"><NumberInput value={s.securityMonthly} min={0} step={500} onChange={(v) => updateSite(s.id, { securityMonthly: v })} ariaLabel="Monthly security" /></Field>
-                  <Field label="Operating / month (EGP)"><NumberInput value={s.operatingMonthly} min={0} step={500} onChange={(v) => updateSite(s.id, { operatingMonthly: v })} ariaLabel="Monthly operating cost" /></Field>
-                  <Field label="Distance (km)"><NumberInput value={s.distanceKm} min={0} onChange={(v) => updateSite(s.id, { distanceKm: v })} ariaLabel="Distance in km" /></Field>
-                  <Field label="Trips / month"><NumberInput value={s.tripsPerMonth} min={0} onChange={(v) => updateSite(s.id, { tripsPerMonth: v })} ariaLabel="Trips per month" /></Field>
-                  <Field label="Cost / km (EGP)"><NumberInput value={s.costPerKm} min={0} onChange={(v) => updateSite(s.id, { costPerKm: v })} ariaLabel="Cost per km" /></Field>
-                  <Field label="Working period (months)"><NumberInput value={s.periodMonths} min={1} onChange={(v) => updateSite(s.id, { periodMonths: v })} ariaLabel="Working period in months" /></Field>
+                  <Field label={loc.fields.setup}><NumberInput value={s.setupCost} min={0} step={1000} onChange={(v) => updateSite(s.id, { setupCost: v })} ariaLabel={loc.fields.setup} /></Field>
+                  <Field label={loc.fields.rent}><NumberInput value={s.rentMonthly} min={0} step={1000} onChange={(v) => updateSite(s.id, { rentMonthly: v })} ariaLabel={loc.fields.rent} /></Field>
+                  <Field label={loc.fields.security}><NumberInput value={s.securityMonthly} min={0} step={500} onChange={(v) => updateSite(s.id, { securityMonthly: v })} ariaLabel={loc.fields.security} /></Field>
+                  <Field label={loc.fields.operating}><NumberInput value={s.operatingMonthly} min={0} step={500} onChange={(v) => updateSite(s.id, { operatingMonthly: v })} ariaLabel={loc.fields.operating} /></Field>
+                  <Field label={loc.fields.distance}><NumberInput value={s.distanceKm} min={0} onChange={(v) => updateSite(s.id, { distanceKm: v })} ariaLabel={loc.fields.distance} /></Field>
+                  <Field label={loc.fields.trips}><NumberInput value={s.tripsPerMonth} min={0} onChange={(v) => updateSite(s.id, { tripsPerMonth: v })} ariaLabel={loc.fields.trips} /></Field>
+                  <Field label={loc.fields.costPerKm}><NumberInput value={s.costPerKm} min={0} onChange={(v) => updateSite(s.id, { costPerKm: v })} ariaLabel={loc.fields.costPerKm} /></Field>
+                  <Field label={loc.fields.period}><NumberInput value={s.periodMonths} min={1} onChange={(v) => updateSite(s.id, { periodMonths: v })} ariaLabel={loc.fields.period} /></Field>
                 </div>
                 {errs.length > 0 && (
                   <div className="mt-3">
-                    <Callout tone="danger" title="Invalid inputs">
-                      <ul className="list-disc pl-5">{errs.map((e, i) => (<li key={i}>{e.message}</li>))}</ul>
+                    <Callout tone="danger" title={t.academic.common.invalidInputs}>
+                      <ul className="list-disc ps-5">{errs.map((e, i) => (<li key={i}>{fieldErrorText(e.field, businessFieldLabel(e.field), e.message)}</li>))}</ul>
                     </Callout>
                   </div>
                 )}
-                {t && (
-                  <div className="mt-3 space-y-1 border-t border-line pt-3 text-[13px]">
-                    <p className="flex justify-between"><span className="text-slate-custom">Transport / month = distance × trips × cost/km</span><strong className="text-navy">{formatEGP(t.transportMonthly)}</strong></p>
-                    <p className="flex justify-between"><span className="text-slate-custom">Monthly total</span><strong className="text-navy">{formatEGP(t.monthlyTotal)}</strong></p>
-                    <p className="flex justify-between"><span className="text-slate-custom">Period total ({s.periodMonths} months)</span><strong className="text-navy">{formatEGP(t.periodTotal)}</strong></p>
+                {tt && (
+                  <div className="mt-3 space-y-1 border-t border-border pt-3 text-body">
+                    <p className="flex justify-between gap-3"><span className="text-muted">{loc.totals.transportMonthly}</span><strong className="tnum text-ink">{formatCurrencyEGP(tt.transportMonthly)}</strong></p>
+                    <p className="flex justify-between gap-3"><span className="text-muted">{loc.totals.monthlyTotal}</span><strong className="tnum text-ink">{formatCurrencyEGP(tt.monthlyTotal)}</strong></p>
+                    <p className="flex justify-between gap-3"><span className="text-muted">{loc.totals.periodTotal(formatNumber(s.periodMonths))}</span><strong className="tnum text-ink">{formatCurrencyEGP(tt.periodTotal)}</strong></p>
                   </div>
                 )}
                 <div className="mt-3">
                   {deleteSiteId === s.id ? (
                     <span className="flex gap-1.5">
-                      <Button variant="danger" onClick={() => deleteSite(s.id)}>Confirm delete</Button>
-                      <Button variant="ghost" onClick={() => setDeleteSiteId(null)}>Cancel</Button>
+                      <Button variant="danger" onClick={() => deleteSite(s.id)}>{t.academic.common.confirmDelete}</Button>
+                      <Button variant="ghost" onClick={() => setDeleteSiteId(null)}>{t.academic.common.cancel}</Button>
                     </span>
                   ) : (
-                    <Button variant="ghost" onClick={() => setDeleteSiteId(s.id)}>Delete site</Button>
+                    <Button variant="ghost" onClick={() => setDeleteSiteId(s.id)}>{t.academic.common.deleteLabel}</Button>
                   )}
                 </div>
               </div>
@@ -191,40 +285,57 @@ export default function LocationPage() {
         {firstTwo && sites[0] && sites[1] && (
           <div className="mt-5 space-y-4">
             <div className="grid gap-3 sm:grid-cols-3">
-              <Kpi label={`${sites[0].name} — period total`} value={formatEGP(firstTwo.a.periodTotal)} sub="Setup + monthly × months" tone="navy" />
-              <Kpi label={`${sites[1].name} — period total`} value={formatEGP(firstTwo.b.periodTotal)} sub="Setup + monthly × months" tone="navy" />
-              <Kpi label="Difference" value={formatEGP(Math.abs(firstTwo.difference))} sub={`${firstTwo.cheaperName} is cheaper`} tone="teal" />
+              <Kpi label={loc.comparison.periodTotalLabel(sites[0].name)} value={formatCurrencyEGP(firstTwo.a.periodTotal)} sub={loc.comparison.periodTotalSub} tone="navy" />
+              <Kpi label={loc.comparison.periodTotalLabel(sites[1].name)} value={formatCurrencyEGP(firstTwo.b.periodTotal)} sub={loc.comparison.periodTotalSub} tone="navy" />
+              <Kpi label={loc.comparison.differenceLabel} value={formatCurrencyEGP(Math.abs(firstTwo.difference))} sub={loc.comparison.differenceSub(firstTwo.cheaperName)} tone="teal" />
             </div>
-            <Callout tone="info" title="Transport-volume crossover (trips/month) — finding E-06">
+            <Callout tone="info" title={loc.crossoverTitle}>
               {crossover && crossover.exists ? (
                 <p>
-                  The two sites cost the same at <strong>{formatNumber(crossover.tripsPerMonth, 2)} trips/month</strong>{" "}
-                  (period total {formatEGP(crossover.periodTotalAtCrossover)} at the crossover). Below that volume{" "}
-                  {firstTwo.cheaperName} is cheaper; above it, the other site becomes cheaper. At the baseline 40 trips/month,{" "}
-                  Site B — 6th of October is cheaper by {formatEGP(123360)}.
+                  {loc.crossoverBody(
+                    formatNumber(crossover.tripsPerMonth, 2),
+                    formatCurrencyEGP(crossover.periodTotalAtCrossover),
+                    firstTwo.cheaperName,
+                    otherSite(firstTwo.cheaperName),
+                    formatNumber(sites[0].tripsPerMonth),
+                    formatCurrencyEGP(Math.abs(firstTwo.difference)),
+                  )}
                 </p>
               ) : (
-                <p>{crossover ? crossover.reason : "Add two sites to compute a crossover."}</p>
+                <p>{businessNoCrossover()}</p>
               )}
-              <p className="mt-1">
-                The blueprint&apos;s &ldquo;no break-even volume&rdquo; statement (§3.4 / LOC-02) concerns <strong>fixed costs alone</strong> — on
-                setup + rent + security + operating, Site B is cheaper at every volume. The crossover above is a different variable: it
-                includes transport, which grows with trips. Both statements are true; they answer different questions.
-              </p>
+              <p className="mt-1">{loc.fixedCostNote}</p>
             </Callout>
             {businessChart.length > 0 && sites[0] && sites[1] && (
-              <div className="h-64 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={businessChart} margin={{ top: 8, right: 16, bottom: 8, left: 8 }}>
-                    <CartesianGrid stroke="#D5DEE6" strokeDasharray="3 3" />
-                    <XAxis dataKey="trips" tick={{ fontSize: 12, fill: "#5B6B7A" }} label={{ value: "Trips / month", position: "insideBottom", offset: -4, fontSize: 12, fill: "#5B6B7A" }} />
-                    <YAxis tick={{ fontSize: 12, fill: "#5B6B7A" }} tickFormatter={(v: number) => formatNumber(v)} />
-                    <Tooltip formatter={(value: unknown, name: unknown) => [formatEGP(Number(value)), String(name)]} />
-                    <Legend />
-                    <Line type="monotone" dataKey={sites[0].name} stroke="#0F2A44" strokeWidth={2} dot={false} isAnimationActive={false} />
-                    <Line type="monotone" dataKey={sites[1].name} stroke="#0E7C7B" strokeWidth={2} dot={false} isAnimationActive={false} />
-                  </LineChart>
-                </ResponsiveContainer>
+              <div>
+                <div className="h-72 w-full" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={businessChart} margin={{ top: 8, right: 16, bottom: 8, left: 8 }}>
+                      <CartesianGrid stroke="#E5E7EB" strokeDasharray="3 3" />
+                      <XAxis dataKey="trips" type="number" domain={[0, 150]} ticks={[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150]} tick={{ fontSize: 12, fill: "#667085" }} label={{ value: loc.chartXBusiness, position: "insideBottom", offset: -4, fontSize: 12, fill: "#667085" }} />
+                      <YAxis width={90} tick={{ fontSize: 12, fill: "#667085" }} tickFormatter={(v: number) => formatNumber(v)} label={{ value: loc.chartYBusiness, angle: -90, position: "insideLeft", fontSize: 12, fill: "#667085" }} />
+                      <Tooltip formatter={(value: unknown, name: unknown) => [formatCurrencyEGP(Number(value)), String(name)]} />
+                      <Legend />
+                      <Line type="monotone" dataKey={sites[0].name} stroke="#172033" strokeWidth={2} dot={false} isAnimationActive={false} />
+                      <Line type="monotone" dataKey={sites[1].name} stroke="#2855A6" strokeWidth={2} dot={false} isAnimationActive={false} />
+                      {crossover && crossover.exists && (
+                        <ReferenceLine x={crossover.tripsPerMonth} stroke="#2855A6" strokeDasharray="4 3" />
+                      )}
+                      {crossover && crossover.exists && (
+                        <ReferenceDot
+                          x={crossover.tripsPerMonth}
+                          y={crossover.periodTotalAtCrossover}
+                          r={5}
+                          fill="#2855A6"
+                          stroke="#FFFFFF"
+                          strokeWidth={2}
+                          label={{ value: loc.crossoverMarker(formatNumber(crossover.tripsPerMonth, 2), formatCurrencyEGP(crossover.periodTotalAtCrossover)), position: "top", fontSize: 12, fill: "#2855A6" }}
+                        />
+                      )}
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+                <p className="mt-2 text-caption leading-relaxed text-muted">{loc.chartNoteBusiness}</p>
               </div>
             )}
           </div>
@@ -234,39 +345,53 @@ export default function LocationPage() {
       {/* ============ (b) Lecture 6 classroom ============ */}
       <div className="mt-5">
         <Card
-          title="B. Lecture 6 — highway site selection (classroom example)"
-          subtitle="Original units: USD, m³, km, $1.15 / m³ / km. Working period 17 weeks; the board treats 17 weeks as 4 months for rent."
-          action={<Button variant="secondary" onClick={loadLecture6}>Load Lecture 6 example</Button>}
+          title={loc.sectionBTitle}
+          subtitle={loc.sectionBSub}
+          action={
+            confirmLoad ? (
+              <span className="flex gap-1.5">
+                <Button variant="danger" onClick={loadLecture6}>{loc.loadLecture6Confirm}</Button>
+                <Button variant="ghost" onClick={() => setConfirmLoad(false)}>{t.academic.common.cancel}</Button>
+              </span>
+            ) : (
+              <Button variant="secondary" onClick={() => setConfirmLoad(true)}>{loc.loadLecture6}</Button>
+            )
+          }
         >
+          {confirmLoad && (
+            <div className="mb-4">
+              <Callout tone="warning" title={loc.loadLecture6Confirm}><p>{loc.loadLecture6ConfirmBody}</p></Callout>
+            </div>
+          )}
           <div className="grid gap-4 lg:grid-cols-2">
             {csites.map((s) => {
               const errs = cErrors.get(s.id) ?? [];
-              const t = cTotals.get(s.id);
+              const tt = cTotals.get(s.id);
               return (
-                <div key={s.id} className="rounded-lg border border-line p-4">
-                  <h3 className="mb-3 text-[15px] font-semibold text-navy">{s.name}</h3>
+                <div key={s.id} className="rounded-lg border border-border p-4">
+                  <h3 className="mb-3 text-subsection text-ink">{s.name}</h3>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field label="Average distance (km)"><NumberInput value={s.distanceKm} min={0} step={0.1} onChange={(v) => updateClassroomSite(s.id, { distanceKm: v })} ariaLabel="Average distance" /></Field>
-                    <Field label="Material quantity (m³)"><NumberInput value={s.quantityM3} min={0} step={1000} onChange={(v) => updateClassroomSite(s.id, { quantityM3: v })} ariaLabel="Material quantity" /></Field>
-                    <Field label="Hauling rate ($ / m³ / km)"><NumberInput value={s.ratePerM3PerKm} min={0} step={0.05} onChange={(v) => updateClassroomSite(s.id, { ratePerM3PerKm: v })} ariaLabel="Hauling rate" /></Field>
-                    <Field label="Setup cost ($)"><NumberInput value={s.setupCost} min={0} step={1000} onChange={(v) => updateClassroomSite(s.id, { setupCost: v })} ariaLabel="Setup cost" /></Field>
-                    <Field label="Rent / month ($)"><NumberInput value={s.rentMonthly} min={0} step={100} onChange={(v) => updateClassroomSite(s.id, { rentMonthly: v })} ariaLabel="Monthly rent" /></Field>
-                    <Field label="Rent period (months)"><NumberInput value={s.rentMonths} min={0} onChange={(v) => updateClassroomSite(s.id, { rentMonths: v })} ariaLabel="Rent period in months" /></Field>
-                    <Field label="Security / week ($)"><NumberInput value={s.securityWeekly} min={0} step={10} onChange={(v) => updateClassroomSite(s.id, { securityWeekly: v })} ariaLabel="Weekly security cost" /></Field>
-                    <Field label="Working period (weeks)"><NumberInput value={s.securityWeeks} min={0} onChange={(v) => updateClassroomSite(s.id, { securityWeeks: v })} ariaLabel="Working period in weeks" /></Field>
+                    <Field label={loc.classroomFields.distance}><NumberInput value={s.distanceKm} min={0} step={0.1} onChange={(v) => updateClassroomSite(s.id, { distanceKm: v })} ariaLabel={loc.classroomFields.distance} /></Field>
+                    <Field label={loc.classroomFields.quantity}><NumberInput value={s.quantityM3} min={0} step={1000} onChange={(v) => updateClassroomSite(s.id, { quantityM3: v })} ariaLabel={loc.classroomFields.quantity} /></Field>
+                    <Field label={loc.classroomFields.rate}><NumberInput value={s.ratePerM3PerKm} min={0} step={0.05} onChange={(v) => updateClassroomSite(s.id, { ratePerM3PerKm: v })} ariaLabel={loc.classroomFields.rate} /></Field>
+                    <Field label={loc.classroomFields.setup}><NumberInput value={s.setupCost} min={0} step={1000} onChange={(v) => updateClassroomSite(s.id, { setupCost: v })} ariaLabel={loc.classroomFields.setup} /></Field>
+                    <Field label={loc.classroomFields.rent}><NumberInput value={s.rentMonthly} min={0} step={100} onChange={(v) => updateClassroomSite(s.id, { rentMonthly: v })} ariaLabel={loc.classroomFields.rent} /></Field>
+                    <Field label={loc.classroomFields.rentMonths}><NumberInput value={s.rentMonths} min={0} onChange={(v) => updateClassroomSite(s.id, { rentMonths: v })} ariaLabel={loc.classroomFields.rentMonths} /></Field>
+                    <Field label={loc.classroomFields.securityWeekly}><NumberInput value={s.securityWeekly} min={0} step={10} onChange={(v) => updateClassroomSite(s.id, { securityWeekly: v })} ariaLabel={loc.classroomFields.securityWeekly} /></Field>
+                    <Field label={loc.classroomFields.securityWeeks}><NumberInput value={s.securityWeeks} min={0} onChange={(v) => updateClassroomSite(s.id, { securityWeeks: v })} ariaLabel={loc.classroomFields.securityWeeks} /></Field>
                   </div>
                   {errs.length > 0 && (
                     <div className="mt-3">
-                      <Callout tone="danger" title="Invalid inputs">
-                        <ul className="list-disc pl-5">{errs.map((e, i) => (<li key={i}>{e.message}</li>))}</ul>
+                      <Callout tone="danger" title={t.academic.common.invalidInputs}>
+                        <ul className="list-disc ps-5">{errs.map((e, i) => (<li key={i}>{fieldErrorText(e.field, classroomFieldLabel(e.field), e.message)}</li>))}</ul>
                       </Callout>
                     </div>
                   )}
-                  {t && (
-                    <div className="mt-3 space-y-1 border-t border-line pt-3 text-[13px]">
-                      <p className="flex justify-between"><span className="text-slate-custom">Fixed = setup + rent×months + security×weeks</span><strong className="text-navy">{usd(t.fixed)}</strong></p>
-                      <p className="flex justify-between"><span className="text-slate-custom">Variable = rate × distance × quantity</span><strong className="text-navy">{usd(t.variable)}</strong></p>
-                      <p className="flex justify-between"><span className="text-slate-custom">Total cost</span><strong className="text-navy">{usd(t.total)}</strong></p>
+                  {tt && (
+                    <div className="mt-3 space-y-1 border-t border-border pt-3 text-body">
+                      <p className="flex justify-between gap-3"><span className="text-muted">{loc.classroomTotals.fixed}</span><strong className="tnum text-ink">{usd(tt.fixed)}</strong></p>
+                      <p className="flex justify-between gap-3"><span className="text-muted">{loc.classroomTotals.variable}</span><strong className="tnum text-ink">{usd(tt.variable)}</strong></p>
+                      <p className="flex justify-between gap-3"><span className="text-muted">{loc.classroomTotals.total}</span><strong className="tnum text-ink">{usd(tt.total)}</strong></p>
                     </div>
                   )}
                 </div>
@@ -277,44 +402,56 @@ export default function LocationPage() {
           {cCompare && csites[0] && csites[1] && (
             <div className="mt-5 space-y-4">
               <div className="grid gap-3 sm:grid-cols-3">
-                <Kpi label="Site A total" value={usd(cCompare.a.total)} sub={`Fixed ${usd(cCompare.a.fixed)} · variable ${usd(cCompare.a.variable)}`} tone="navy" />
-                <Kpi label="Site B total" value={usd(cCompare.b.total)} sub={`Fixed ${usd(cCompare.b.fixed)} · variable ${usd(cCompare.b.variable)}`} tone="navy" />
-                <Kpi label="Saving" value={usd(Math.abs(cCompare.difference))} sub={`${cCompare.cheaperName} is cheaper at ${formatNumber(csites[0].quantityM3)} m³`} tone="teal" />
+                <Kpi label={loc.classroomComparison.siteATotal} value={usd(cCompare.a.total)} sub={loc.classroomComparison.fixedVariableSub(usd(cCompare.a.fixed), usd(cCompare.a.variable))} tone="navy" />
+                <Kpi label={loc.classroomComparison.siteBTotal} value={usd(cCompare.b.total)} sub={loc.classroomComparison.fixedVariableSub(usd(cCompare.b.fixed), usd(cCompare.b.variable))} tone="navy" />
+                <Kpi label={loc.classroomComparison.saving} value={usd(Math.abs(cCompare.difference))} sub={loc.classroomComparison.savingSub(cCompare.cheaperName, formatNumber(csites[0].quantityM3))} tone="teal" />
               </div>
-              <Callout tone="info" title="Crossover quantity — exact vs the lecturer's rounded coefficients">
+              <Callout tone="info" title={loc.classroomCrossoverTitle}>
                 {cCrossExact && cCrossExact.exists && (
                   <p>
-                    Exact coefficients: {usd(cCompare.a.fixed, 0)} + {formatNumber(csites[0].ratePerM3PerKm * csites[0].distanceKm, 3)}V ={" "}
-                    {usd(cCompare.b.fixed, 0)} + {formatNumber(csites[1].ratePerM3PerKm * csites[1].distanceKm, 3)}V →{" "}
-                    <strong>V* = {formatNumber(cCrossExact.quantityM3, 0)} m³</strong> (common total {usd(cCrossExact.totalAtCrossover)}).
-                    Below V* Site A is cheaper; above it Site B is cheaper.
+                    {loc.classroomCrossoverExact(
+                      usd(cCompare.a.fixed, 0),
+                      formatNumber(csites[0].ratePerM3PerKm * csites[0].distanceKm, 3),
+                      usd(cCompare.b.fixed, 0),
+                      formatNumber(csites[1].ratePerM3PerKm * csites[1].distanceKm, 3),
+                      formatNumber(cCrossExact.quantityM3, 0),
+                      usd(cCrossExact.totalAtCrossover),
+                    )}
                   </p>
                 )}
                 {cCrossRounded && cCrossRounded.exists && (
-                  <p className="mt-1">
-                    With the lecturer&apos;s rounded coefficients (6.9V vs 4.9V): <strong>V* = {formatNumber(cCrossRounded.quantityM3, 0)} m³</strong>.
-                    The two values differ only because of the rounding; the exact 17,473 m³ is the consistent one.
-                  </p>
+                  <p className="mt-1">{loc.classroomCrossoverRounded(formatNumber(cCrossRounded.quantityM3, 0))}</p>
                 )}
-                {(!cCrossExact || !cCrossExact.exists) && <p>{cCrossExact && !cCrossExact.exists ? cCrossExact.reason : "Add two sites to compute a crossover."}</p>}
+                {(!cCrossExact || !cCrossExact.exists) && <p>{classroomNoCrossover()}</p>}
               </Callout>
-              <Callout tone="warning" title="Board discrepancy D3 — not reproduced, not hidden">
-                <p>
-                  The board writes &ldquo;V = 17.44 m³&rdquo; for the crossover. That value does not reproduce from the board&apos;s own equation
-                  (19,000 + 6.9V = 53,160 + 4.945V gives V ≈ 17,473 m³). The board figure is shown here as transcribed and is not used anywhere.
-                </p>
+              <Callout tone="warning" title={loc.d3Title}>
+                <p>{loc.d3Body}</p>
               </Callout>
               {classroomChart.length > 0 && csites[0] && csites[1] && (
-                <div className="h-64 w-full">
+                <div className="h-72 w-full" dir="ltr">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={classroomChart} margin={{ top: 8, right: 16, bottom: 8, left: 8 }}>
-                      <CartesianGrid stroke="#D5DEE6" strokeDasharray="3 3" />
-                      <XAxis dataKey="qty" tick={{ fontSize: 12, fill: "#5B6B7A" }} label={{ value: "Material quantity (m³)", position: "insideBottom", offset: -4, fontSize: 12, fill: "#5B6B7A" }} />
-                      <YAxis tick={{ fontSize: 12, fill: "#5B6B7A" }} tickFormatter={(v: number) => formatNumber(v)} />
+                      <CartesianGrid stroke="#E5E7EB" strokeDasharray="3 3" />
+                      <XAxis dataKey="qty" type="number" domain={[0, 60000]} ticks={[0, 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000, 50000, 55000, 60000]} tick={{ fontSize: 12, fill: "#667085" }} label={{ value: loc.chartXClassroom, position: "insideBottom", offset: -4, fontSize: 12, fill: "#667085" }} />
+                      <YAxis width={90} tick={{ fontSize: 12, fill: "#667085" }} tickFormatter={(v: number) => formatNumber(v)} label={{ value: loc.chartYClassroom, angle: -90, position: "insideLeft", fontSize: 12, fill: "#667085" }} />
                       <Tooltip formatter={(value: unknown, name: unknown) => [usd(Number(value)), String(name)]} />
                       <Legend />
-                      <Line type="monotone" dataKey={csites[0].name} stroke="#0F2A44" strokeWidth={2} dot={false} isAnimationActive={false} />
-                      <Line type="monotone" dataKey={csites[1].name} stroke="#0E7C7B" strokeWidth={2} dot={false} isAnimationActive={false} />
+                      <Line type="monotone" dataKey={csites[0].name} stroke="#172033" strokeWidth={2} dot={false} isAnimationActive={false} />
+                      <Line type="monotone" dataKey={csites[1].name} stroke="#2855A6" strokeWidth={2} dot={false} isAnimationActive={false} />
+                      {cCrossExact && cCrossExact.exists && (
+                        <ReferenceLine x={cCrossExact.quantityM3} stroke="#2855A6" strokeDasharray="4 3" />
+                      )}
+                      {cCrossExact && cCrossExact.exists && (
+                        <ReferenceDot
+                          x={cCrossExact.quantityM3}
+                          y={cCrossExact.totalAtCrossover}
+                          r={5}
+                          fill="#2855A6"
+                          stroke="#FFFFFF"
+                          strokeWidth={2}
+                          label={{ value: loc.classroomMarker(formatNumber(cCrossExact.quantityM3, 0), usd(cCrossExact.totalAtCrossover)), position: "top", fontSize: 12, fill: "#2855A6" }}
+                        />
+                      )}
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -326,75 +463,80 @@ export default function LocationPage() {
 
       {/* ============ (c) Taxi ============ */}
       <div className="mt-5">
-        <Card title="C. Lecture 6 — taxi operating cost (classroom example)" subtitle="Original units: LE, km, LE/km. Annual distance 50,000 km with an extra 2,000 km case.">
+        <Card title={loc.sectionCTitle} subtitle={loc.sectionCSub}>
           {taxiErrors.length > 0 && (
             <div className="mb-4">
-              <Callout tone="danger" title="Invalid inputs">
-                <ul className="list-disc pl-5">{taxiErrors.map((e, i) => (<li key={i}>{e.message}</li>))}</ul>
+              <Callout tone="danger" title={t.academic.common.invalidInputs}>
+                <ul className="list-disc ps-5">{taxiErrors.map((e, i) => (<li key={i}>{fieldErrorText(e.field, taxiFieldLabel(e.field), e.message)}</li>))}</ul>
               </Callout>
             </div>
           )}
           <div className="grid gap-4 lg:grid-cols-2">
             <div>
-              <h3 className="mb-3 text-[14px] font-semibold text-navy">Fixed costs (per year)</h3>
+              <h3 className="mb-3 text-subsection text-ink">{loc.taxiFixedTitle}</h3>
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Garage / month (LE)"><NumberInput value={taxi.garageMonthly} min={0} onChange={(v) => updateTaxi({ garageMonthly: v })} ariaLabel="Garage per month" /></Field>
-                <Field label="Insurance & taxes / year (LE)"><NumberInput value={taxi.insuranceYearly} min={0} onChange={(v) => updateTaxi({ insuranceYearly: v })} ariaLabel="Insurance and taxes per year" /></Field>
-                <Field label="Depreciation / year (LE)"><NumberInput value={taxi.depreciationYearly} min={0} onChange={(v) => updateTaxi({ depreciationYearly: v })} ariaLabel="Fixed depreciation per year" /></Field>
-                <Field label="Annual distance (km)"><NumberInput value={taxi.annualKm} min={0} step={1000} onChange={(v) => updateTaxi({ annualKm: v })} ariaLabel="Annual distance" /></Field>
-                <Field label="Extra distance (km)"><NumberInput value={taxi.extraKm} min={0} step={100} onChange={(v) => updateTaxi({ extraKm: v })} ariaLabel="Extra distance" /></Field>
+                <Field label={loc.taxiFields.garage}><NumberInput value={taxi.garageMonthly} min={0} onChange={(v) => updateTaxi({ garageMonthly: v })} ariaLabel={loc.taxiFields.garage} /></Field>
+                <Field label={loc.taxiFields.insurance}><NumberInput value={taxi.insuranceYearly} min={0} onChange={(v) => updateTaxi({ insuranceYearly: v })} ariaLabel={loc.taxiFields.insurance} /></Field>
+                <Field label={loc.taxiFields.depreciationYearly}><NumberInput value={taxi.depreciationYearly} min={0} onChange={(v) => updateTaxi({ depreciationYearly: v })} ariaLabel={loc.taxiFields.depreciationYearly} /></Field>
+                <Field label={loc.taxiFields.annualKm}><NumberInput value={taxi.annualKm} min={0} step={1000} onChange={(v) => updateTaxi({ annualKm: v })} ariaLabel={loc.taxiFields.annualKm} /></Field>
+                <Field label={loc.taxiFields.extraKm}><NumberInput value={taxi.extraKm} min={0} step={100} onChange={(v) => updateTaxi({ extraKm: v })} ariaLabel={loc.taxiFields.extraKm} /></Field>
               </div>
             </div>
             <div>
-              <h3 className="mb-3 text-[14px] font-semibold text-navy">Variable costs (per km, LE)</h3>
+              <h3 className="mb-3 text-subsection text-ink">{loc.taxiVariableTitle}</h3>
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Gasoline"><NumberInput value={taxi.gasolinePerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ gasolinePerKm: v })} ariaLabel="Gasoline per km" /></Field>
-                <Field label="Oil"><NumberInput value={taxi.oilPerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ oilPerKm: v })} ariaLabel="Oil per km" /></Field>
-                <Field label="Tires"><NumberInput value={taxi.tiresPerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ tiresPerKm: v })} ariaLabel="Tires per km" /></Field>
-                <Field label="Depreciation (usage)"><NumberInput value={taxi.depreciationPerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ depreciationPerKm: v })} ariaLabel="Depreciation per km" /></Field>
-                <Field label="Repairs"><NumberInput value={taxi.repairsPerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ repairsPerKm: v })} ariaLabel="Repairs per km" /></Field>
-                <Field label="Driver"><NumberInput value={taxi.driverPerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ driverPerKm: v })} ariaLabel="Driver per km" /></Field>
+                <Field label={loc.taxiFields.gasoline}><NumberInput value={taxi.gasolinePerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ gasolinePerKm: v })} ariaLabel={loc.taxiFields.gasoline} /></Field>
+                <Field label={loc.taxiFields.oil}><NumberInput value={taxi.oilPerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ oilPerKm: v })} ariaLabel={loc.taxiFields.oil} /></Field>
+                <Field label={loc.taxiFields.tires}><NumberInput value={taxi.tiresPerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ tiresPerKm: v })} ariaLabel={loc.taxiFields.tires} /></Field>
+                <Field label={loc.taxiFields.depreciationPerKm}><NumberInput value={taxi.depreciationPerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ depreciationPerKm: v })} ariaLabel={loc.taxiFields.depreciationPerKm} /></Field>
+                <Field label={loc.taxiFields.repairs}><NumberInput value={taxi.repairsPerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ repairsPerKm: v })} ariaLabel={loc.taxiFields.repairs} /></Field>
+                <Field label={loc.taxiFields.driver}><NumberInput value={taxi.driverPerKm} min={0} step={0.001} onChange={(v) => updateTaxi({ driverPerKm: v })} ariaLabel={loc.taxiFields.driver} /></Field>
               </div>
             </div>
           </div>
 
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Kpi label="Fixed cost / year" value={le(taxiResult.fixed)} sub="Garage×12 + insurance + fixed depreciation" tone="navy" />
-            <Kpi label="Cost / km (board rate)" value={`${formatNumber(taxiResult.boardRate, 2)} LE`} sub={`Components sum to ${formatNumber(taxiResult.componentRate, 3)} LE/km`} tone="gold" />
-            <Kpi label="Total at 50,000 km" value={le(taxiResult.total)} sub={`Variable ${le(taxiResult.variable)}`} tone="teal" />
-            <Kpi label={`Total with +${formatNumber(taxi.extraKm)} km`} value={le(taxiResult.totalWithExtra)} sub={`Extra variable ${le(taxiResult.extraVariable)}`} tone="teal" />
+            <Kpi label={loc.taxiKpis.fixedYear} value={le(taxiResult.fixed)} sub={loc.taxiKpis.fixedYearSub} tone="navy" />
+            <Kpi label={loc.taxiKpis.costPerKmBoard} value={`${formatNumber(taxiResult.boardRate, 2)} LE`} sub={loc.taxiKpis.costPerKmBoardSub(formatNumber(taxiResult.componentRate, 3))} tone="gold" />
+            <Kpi label={loc.taxiKpis.totalAtAnnual(formatNumber(taxi.annualKm))} value={le(taxiResult.total)} sub={loc.taxiKpis.totalAtAnnualSub(le(taxiResult.variable))} tone="teal" />
+            <Kpi label={loc.taxiKpis.totalWithExtra(formatNumber(taxi.extraKm))} value={le(taxiResult.totalWithExtra)} sub={loc.taxiKpis.totalWithExtraSub(le(taxiResult.extraVariable))} tone="teal" />
           </div>
           <div className="mt-4">
             <DataTable
-              headers={["", "Board rate (0.44 LE/km)", "Component-sum rate (0.447 LE/km)"]}
+              headers={loc.taxiTable.headers}
               rows={[
-                ["Variable cost", le(taxiResult.variable), le(taxiResult.variableAtComponentRate)],
-                ["Total cost", le(taxiResult.total), le(taxiResult.totalAtComponentRate)],
-                ["Cost / km, normal", `${formatNumber(taxiResult.costPerKmNormal, 3)} LE`, `${formatNumber(taxiResult.costPerKmNormalAtComponentRate, 3)} LE`],
-                ["Cost / km, with extra", `${formatNumber(taxiResult.costPerKmWithExtra, 4)} LE`, `${formatNumber(taxiResult.costPerKmWithExtraAtComponentRate, 4)} LE`],
+                [loc.taxiTable.variableCost, le(taxiResult.variable), le(taxiResult.variableAtComponentRate)],
+                [loc.taxiTable.totalCost, le(taxiResult.total), le(taxiResult.totalAtComponentRate)],
+                [loc.taxiTable.costPerKmNormal, `${formatNumber(taxiResult.costPerKmNormal, 3)} LE`, `${formatNumber(taxiResult.costPerKmNormalAtComponentRate, 3)} LE`],
+                [loc.taxiTable.costPerKmExtra, `${formatNumber(taxiResult.costPerKmWithExtra, 4)} LE`, `${formatNumber(taxiResult.costPerKmWithExtraAtComponentRate, 4)} LE`],
               ]}
-              caption="Corrected totals use the board's stated rate 0.44 LE/km. The component-sum column shows what the totals would be at the exact sum of the components."
+              caption={loc.taxiTable.caption}
             />
           </div>
           <div className="mt-4">
-            <Callout tone="warning" title="Board arithmetic discrepancies (D4) — transcribed, corrected, never silently replaced">
-              <ul className="list-disc pl-5">
-                {taxiResult.boardDiscrepancy.map((d, i) => (
-                  <li key={i}>{d}</li>
-                ))}
+            <Callout tone="warning" title={loc.discrepancyTitle}>
+              <ul className="list-disc space-y-1 ps-5">
+                <li>{loc.discrepancyRate(formatNumber(taxiResult.componentRate, 3))}</li>
+                <li>{loc.discrepancySlip1}</li>
+                <li>{loc.discrepancySlip2}</li>
+                <li>{loc.discrepancySlip3}</li>
+                <li>{loc.discrepancyDepreciation}</li>
               </ul>
-              <p className="mt-2 font-semibold">Board as written vs corrected recomputation (at 0.44 LE/km):</p>
+              <p className="mt-2 font-semibold">{loc.boardVsCorrected}</p>
               <DataTable
-                headers={["", "Board as written", "Corrected"]}
+                headers={loc.boardVsHeaders}
                 rows={[
-                  ["Variable cost", "22,400 LE", "22,000 LE"],
-                  ["Total cost", "25,300 LE", "24,900 LE"],
-                  ["Extra variable cost", "898 LE", "880 LE"],
-                  ["Total with extra distance", "26,196 LE", "25,780 LE"],
+                  [loc.boardVsRows.variableCost, le(22400), le(22000)],
+                  [loc.boardVsRows.totalCost, le(25300), le(24900)],
+                  [loc.boardVsRows.extraVariable, le(898), le(880)],
+                  [loc.boardVsRows.totalWithExtra, le(26196), le(25780)],
                 ]}
               />
             </Callout>
           </div>
+          <p className="mt-4 text-caption leading-relaxed text-muted">
+            <strong className="text-ink">{loc.assumptionsTitle}:</strong> {loc.assumptionsBody}
+          </p>
         </Card>
       </div>
     </>

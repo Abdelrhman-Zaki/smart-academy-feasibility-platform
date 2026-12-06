@@ -6,26 +6,39 @@
  * Z = (target − expected)/σ, probability from the normal CDF.
  * Editing To/Tm/Tp here writes study.activities, so CPM, Gantt, Network
  * and Crashing all see the same values.
+ *
+ * Redesign: one verdict card carries the four summary figures with the
+ * deadline input beside the probability it drives (not orphaned below
+ * it); invalid rows name their own error inline; the D1/D2 board
+ * discrepancies are warning callouts, not 12px grey footnotes; all
+ * formulas render LTR via <Formula> inside FormulaTrace.
  */
 import { useMemo, useState } from "react";
 import { useStudy } from "@/lib/store";
+import { useLocale } from "@/lib/i18n";
 import { computeCPM, computePERT, validateActivities } from "@/lib/engines/scheduling";
-import { formatNumber, formatPct } from "@/lib/types";
+import { localizeIssue } from "@/components/scheduling-charts";
 import {
   Badge, Callout, Card, DataTable, Field, FormulaTrace, Kpi, NumberInput, PageHeader,
 } from "@/components/ui";
 import {
-  LECTURE3_EX1_ACTIVITIES, LECTURE3_EX1_EXPECTED, LECTURE3_EX1_SOURCE,
-  LECTURE3_EX2_ACTIVITIES, LECTURE3_EX2_EXPECTED, LECTURE3_EX2_SOURCE,
+  LECTURE3_EX1_ACTIVITIES, LECTURE3_EX1_EXPECTED,
+  LECTURE3_EX2_ACTIVITIES, LECTURE3_EX2_EXPECTED,
 } from "@/lib/data/classroom";
 import type { Activity } from "@/lib/types";
 
-function PertPanel({ activities, unit, target, expectedLabel }: {
+/** Western digits for formulas: mathematics stays LTR with 0–9. */
+const enNum = (n: number, d = 2): string =>
+  n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+function PertPanel({ activities, unit, unitLatin, target, expectedLabel }: {
   activities: readonly Activity[];
   unit: string;
+  unitLatin: "days" | "weeks";
   target: number;
   expectedLabel: string;
 }) {
+  const { t, formatNumber, formatPercent } = useLocale();
   const cpm = useMemo(() => {
     try {
       return computeCPM(activities);
@@ -34,25 +47,26 @@ function PertPanel({ activities, unit, target, expectedLabel }: {
     }
   }, [activities]);
   const pert = useMemo(() => (cpm ? computePERT(activities, cpm) : null), [activities, cpm]);
-  if (!cpm || !pert) return <Callout tone="danger" title="PERT unavailable">The activity set is not a valid schedule.</Callout>;
+  if (!cpm || !pert) return <Callout tone="danger" title={t.academic.validation.pertUnavailableTitle}>{t.academic.validation.pertUnavailableBody}</Callout>;
   const z = pert.zScore(target);
   const p = pert.completionProbability(target);
   const byId = new Map(pert.perActivity.map((r) => [r.id, r]));
+  const zText = Number.isFinite(z) ? enNum(z) : z > 0 ? "+∞" : "−∞";
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi label="Expected duration" value={`${formatNumber(pert.criticalPathTe, 2)} ${unit}`} sub={`Σ Te over ${pert.criticalPath.join("–")}`} tone="navy" />
-        <Kpi label="Path variance" value={formatNumber(pert.pathVariance, 2)} sub="Σ σ² over the critical path" tone="teal" />
-        <Kpi label="Project σ" value={formatNumber(pert.projectSigma, 2)} sub="√ path variance" tone="teal" />
-        <Kpi label={`P(≤ ${target} ${unit})`} value={formatPct(p, 1)} sub={`Z = ${Number.isFinite(z) ? z.toFixed(2) : z > 0 ? "+∞" : "−∞"}`} tone="green" />
+        <Kpi label={t.academic.pert.expectedLabel} value={`${formatNumber(pert.criticalPathTe, 2)} ${unit}`} sub={t.academic.pert.subCriticalPath(pert.criticalPath.join("–"))} tone="navy" />
+        <Kpi label={t.academic.pert.pathVarianceLabel} value={formatNumber(pert.pathVariance, 2)} sub={t.academic.pert.subPathVariance} tone="teal" />
+        <Kpi label={t.academic.pert.projectSigmaLabel} value={formatNumber(pert.projectSigma, 2)} sub={t.academic.pert.subSigma} tone="teal" />
+        <Kpi label={t.academic.pert.probLabel(formatNumber(target, 2), unit)} value={formatPercent(p, 1)} sub={t.academic.pert.subZ(zText)} tone="green" />
       </div>
       {pert.multiPathWarning && (
-        <Callout tone="warning" title="Multiple critical paths — treat this probability with caution">
-          <p>{pert.multiPathWarning}</p>
+        <Callout tone="warning" title={t.academic.validation.multiPathWarningTitle}>
+          <p>{t.academic.validation.multiPathWarning(cpm.criticalPaths.length, pert.criticalPath.join("–"))}</p>
         </Callout>
       )}
       <DataTable
-        headers={["Activity", "To", "Tm", "Tp", "Te", "σ", "σ²", "On critical path"]}
+        headers={t.academic.pert.panelHeaders}
         rows={activities.map((a) => {
           const r = byId.get(a.id);
           return [
@@ -63,16 +77,16 @@ function PertPanel({ activities, unit, target, expectedLabel }: {
             formatNumber(r?.te ?? 0, 2),
             formatNumber(r?.sigma ?? 0, 2),
             formatNumber(r?.variance ?? 0, 2),
-            pert.criticalPath.includes(a.id) ? "Yes" : "No",
+            pert.criticalPath.includes(a.id) ? t.academic.common.yes : t.academic.common.no,
           ];
         })}
-        caption="Te = (To + 4Tm + Tp) / 6 · σ = (Tp − To) / 6 · σ² = ((Tp − To) / 6)²."
+        caption={t.academic.pert.panelCaption}
       />
       <FormulaTrace
         formula="Z = (Target − Expected project duration) / Project σ"
-        substitution={`Z = (${target} − ${formatNumber(pert.criticalPathTe, 2)}) / ${formatNumber(pert.projectSigma, 2)}`}
-        result={`Z = ${Number.isFinite(z) ? z.toFixed(2) : "±∞"} → P(finish by ${target} ${unit}) = ${formatPct(p, 1)}`}
-        note={`${expectedLabel} This probability comes from the normal approximation applied to the selected critical path only. It assumes activity times are independent and that the critical path does not change as durations vary — if a near-critical path becomes critical, the true probability is lower.`}
+        substitution={`Z = (${enNum(target, 0)} − ${enNum(pert.criticalPathTe)}) / ${enNum(pert.projectSigma)}`}
+        result={`Z = ${zText} → P(finish by ${enNum(target, 0)} ${unitLatin}) = ${formatPercent(p, 1)}`}
+        note={`${expectedLabel} ${t.academic.pert.interpBody}`}
       />
     </div>
   );
@@ -80,6 +94,7 @@ function PertPanel({ activities, unit, target, expectedLabel }: {
 
 export default function PertPage() {
   const { study, setStudy } = useStudy();
+  const { t, formatNumber, formatPercent } = useLocale();
   const activities = study.activities;
   const issues = useMemo(() => validateActivities(activities), [activities]);
   const cpm = useMemo(() => {
@@ -106,21 +121,23 @@ export default function PertPage() {
 
   const z = pert ? pert.zScore(target) : null;
   const p = pert ? pert.completionProbability(target) : null;
+  const zText = z === null ? "—" : Number.isFinite(z) ? enNum(z) : z > 0 ? "+∞" : "−∞";
+  const pText = p === null ? "—" : formatPercent(p, 1);
 
   return (
     <>
       <PageHeader
-        eyebrow="Module 8 · PERT Analysis"
-        title="PERT Analysis"
-        description="Three-point estimates for the A–K build. The critical path is the deterministic CPM path; PERT puts a distribution on it. Edit any To / Tm / Tp below and the expected duration, variance and deadline probability recompute."
+        eyebrow={t.academic.pert.eyebrow}
+        title={t.academic.pert.title}
+        description={t.academic.pert.description}
       />
 
       {pertIssues.length > 0 && (
         <div className="mb-5">
-          <Callout tone="danger" title="Invalid PERT ordering — To ≤ Tm ≤ Tp is required">
-            <ul className="list-disc pl-5">
+          <Callout tone="danger" title={t.academic.validation.pertTitle}>
+            <ul className="list-disc ps-5">
               {pertIssues.map((i, idx) => (
-                <li key={idx}>{i.message}</li>
+                <li key={idx}>{localizeIssue(i, t)}</li>
               ))}
             </ul>
           </Callout>
@@ -128,28 +145,26 @@ export default function PertPage() {
       )}
       {issues.length > pertIssues.length && (
         <div className="mb-5">
-          <Callout tone="danger" title="Other schedule errors">
-            <ul className="list-disc pl-5">
+          <Callout tone="danger" title={t.academic.validation.otherTitle}>
+            <ul className="list-disc ps-5">
               {issues.filter((i) => i.code !== "invalid-pert-order").map((i, idx) => (
-                <li key={idx}>{i.message}</li>
+                <li key={idx}>{localizeIssue(i, t)}</li>
               ))}
             </ul>
           </Callout>
         </div>
       )}
 
-      <Card title="A–K build — three-point estimates" subtitle="Edit To / Tm / Tp in place. Te, σ and σ² update from the engine.">
+      <Card title={t.academic.pert.buildCardTitle} subtitle={t.academic.pert.buildCardSub}>
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-[13px]">
+          <table className="w-full border-collapse text-table">
             <thead>
-              <tr className="border-b border-line text-left">
-                <th scope="col" className="px-3 py-2 font-semibold text-navy-700">Activity</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold text-navy-700">To</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold text-navy-700">Tm</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold text-navy-700">Tp</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold text-navy-700">Te</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold text-navy-700">σ</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold text-navy-700">σ²</th>
+              <tr className="border-b border-border text-start">
+                {t.academic.pert.headers.map((h, i) => (
+                  <th key={i} scope="col" className={`px-3 py-2 font-semibold text-ink-soft ${i === 0 ? "ps-0 text-start" : "text-end"}`}>
+                    {h}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -157,17 +172,18 @@ export default function PertPage() {
                 const r = pert?.perActivity.find((x) => x.id === a.id);
                 const invalid = a.optimistic > a.mostLikely || a.mostLikely > a.pessimistic;
                 return (
-                  <tr key={a.id} className={`border-b border-navy-100 last:border-0 ${invalid ? "bg-accent-100/60" : ""}`}>
-                    <td className="px-3 py-2 font-medium text-navy">
+                  <tr key={a.id} className={`border-b border-border last:border-0 ${invalid ? "bg-danger-bg" : ""}`}>
+                    <td className="px-3 py-2 ps-0 font-medium text-ink">
                       {a.id} — {a.name}
-                      {pert?.criticalPath.includes(a.id) && <Badge tone="teal">Critical</Badge>}
+                      {pert?.criticalPath.includes(a.id) && <Badge tone="navy">{t.academic.common.critical}</Badge>}
+                      {invalid && <span className="mt-0.5 block text-caption font-medium text-danger">{t.academic.pert.invalidRow}</span>}
                     </td>
-                    <td className="w-24 px-1 py-1.5"><NumberInput value={a.optimistic} min={1} onChange={(v) => updatePert(a.id, "optimistic", v)} ariaLabel={`Optimistic duration for ${a.id}`} /></td>
-                    <td className="w-24 px-1 py-1.5"><NumberInput value={a.mostLikely} min={1} onChange={(v) => updatePert(a.id, "mostLikely", v)} ariaLabel={`Most likely duration for ${a.id}`} /></td>
-                    <td className="w-24 px-1 py-1.5"><NumberInput value={a.pessimistic} min={1} onChange={(v) => updatePert(a.id, "pessimistic", v)} ariaLabel={`Pessimistic duration for ${a.id}`} /></td>
-                    <td className="px-3 py-2 text-right tabular-nums text-navy-700">{r ? formatNumber(r.te, 2) : "—"}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-navy-700">{r ? formatNumber(r.sigma, 2) : "—"}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-navy-700">{r ? formatNumber(r.variance, 2) : "—"}</td>
+                    <td className="w-24 px-1 py-1.5"><NumberInput value={a.optimistic} min={1} onChange={(v) => updatePert(a.id, "optimistic", v)} ariaLabel={`To ${a.id}`} /></td>
+                    <td className="w-24 px-1 py-1.5"><NumberInput value={a.mostLikely} min={1} onChange={(v) => updatePert(a.id, "mostLikely", v)} ariaLabel={`Tm ${a.id}`} /></td>
+                    <td className="w-24 px-1 py-1.5"><NumberInput value={a.pessimistic} min={1} onChange={(v) => updatePert(a.id, "pessimistic", v)} ariaLabel={`Tp ${a.id}`} /></td>
+                    <td className="px-3 py-2 text-end tnum text-ink-soft">{r ? formatNumber(r.te, 2) : "—"}</td>
+                    <td className="px-3 py-2 text-end tnum text-ink-soft">{r ? formatNumber(r.sigma, 2) : "—"}</td>
+                    <td className="px-3 py-2 text-end tnum text-ink-soft">{r ? formatNumber(r.variance, 2) : "—"}</td>
                   </tr>
                 );
               })}
@@ -178,58 +194,78 @@ export default function PertPage() {
 
       {pert && (
         <div className="mt-5">
-          <Card title="Deadline probability — A–K build" subtitle="Target duration is your deadline. Z and the probability come from the normal CDF.">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Kpi label="Expected duration" value={`${formatNumber(pert.criticalPathTe, 2)} days`} sub={`Critical path ${pert.criticalPath.join("–")}`} tone="navy" />
-              <Kpi label="Path variance" value={formatNumber(pert.pathVariance, 2)} sub="Σ σ² on the critical path" tone="teal" />
-              <Kpi label="Project σ" value={formatNumber(pert.projectSigma, 2)} sub="√ path variance" tone="teal" />
-              <Kpi label={`P(≤ ${target} days)`} value={p !== null ? formatPct(p, 1) : "—"} sub={z !== null ? `Z = ${Number.isFinite(z) ? z.toFixed(2) : z > 0 ? "+∞" : "−∞"}` : ""} tone="green" />
+          <Card title={t.academic.pert.probCardTitle} subtitle={t.academic.pert.probCardSub}>
+            <div className="grid gap-5 lg:grid-cols-5">
+              <div className="grid gap-3 sm:grid-cols-2 lg:col-span-4">
+                <Kpi label={t.academic.pert.expectedLabel} value={`${formatNumber(pert.criticalPathTe, 2)} ${t.academic.common.days}`} sub={t.academic.pert.subCriticalPath(pert.criticalPath.join("–"))} tone="navy" />
+                <Kpi label={t.academic.pert.pathVarianceLabel} value={formatNumber(pert.pathVariance, 2)} sub={t.academic.pert.subPathVariance} tone="teal" />
+                <Kpi label={t.academic.pert.projectSigmaLabel} value={formatNumber(pert.projectSigma, 2)} sub={t.academic.pert.subSigma} tone="teal" />
+                <Kpi label={t.academic.pert.probLabel(formatNumber(target, 2), t.academic.common.days)} value={pText} sub={t.academic.pert.subZ(zText)} tone="green" />
+              </div>
+              <div className="lg:col-span-1">
+                <Field label={t.academic.pert.targetLabel} hint={t.academic.pert.targetHint}>
+                  <NumberInput value={target} min={1} onChange={setTarget} ariaLabel={t.academic.pert.targetLabel} />
+                </Field>
+              </div>
             </div>
             {pert.multiPathWarning && (
               <div className="mt-4">
-                <Callout tone="warning" title="Multiple critical paths — treat this probability with caution">
-                  <p>{pert.multiPathWarning}</p>
+                <Callout tone="warning" title={t.academic.validation.multiPathWarningTitle}>
+                  <p>{t.academic.validation.multiPathWarning(cpm?.criticalPaths.length ?? 1, pert.criticalPath.join("–"))}</p>
                 </Callout>
               </div>
             )}
-            <div className="mt-4 max-w-xs">
-              <Field label="Target duration (days)" hint="Your deadline for the build.">
-                <NumberInput value={target} min={1} onChange={setTarget} ariaLabel="Target duration in days" />
-              </Field>
-            </div>
             <FormulaTrace
-              formula="Z = (Target − Expected project duration) / Project σ"
-              substitution={`Z = (${target} − ${formatNumber(pert.criticalPathTe, 2)}) / ${formatNumber(pert.projectSigma, 2)}`}
-              result={`Z = ${z !== null && Number.isFinite(z) ? z.toFixed(2) : "±∞"} → P(finish by ${target} days) = ${p !== null ? formatPct(p, 1) : "—"}`}
-              note="Plain reading: on the stated assumptions there is roughly this chance of finishing by the target. The normal approximation uses the selected critical path only; near-critical paths can also delay the project, so the figure is an upper bound, not a guarantee. The workbook expects 73.50 days, σ 2.72, P(≤75 d) = 70.9% and P(≤70 d) = 9.9%."
+              formula="Z = (Target − Expected Duration) / Standard Deviation"
+              substitution={`Z = (${enNum(target, 0)} − ${enNum(pert.criticalPathTe)}) / ${enNum(pert.projectSigma)}`}
+              result={`Z = ${zText} → P(finish by ${enNum(target, 0)} days) = ${pText}`}
+              note={`${t.academic.pert.interpBody} ${t.academic.pert.workbookNote}`}
             />
+            <div className="mt-4">
+              <Callout tone="info" title={t.academic.pert.interpTitle}>
+                <p>{t.academic.pert.interpBody}</p>
+              </Callout>
+            </div>
           </Card>
         </div>
       )}
 
       <div className="mt-5 grid gap-5 lg:grid-cols-2">
-        <Card title="Classroom — Lecture 3, Ex 1 (weeks)" subtitle={LECTURE3_EX1_SOURCE}>
+        <Card title={t.academic.pert.ex1Title} subtitle={t.academic.pert.ex1Source} className="min-w-0">
           <PertPanel
             activities={LECTURE3_EX1_ACTIVITIES}
-            unit="weeks"
+            unit={t.academic.common.weeks}
+            unitLatin="weeks"
             target={LECTURE3_EX1_EXPECTED.targetWeeks}
-            expectedLabel={`Expected: critical path ${LECTURE3_EX1_EXPECTED.criticalPath.join("–")}, te ${LECTURE3_EX1_EXPECTED.criticalPathTe}; lecturer's joint probability (product of path probabilities) at 26 weeks = ${formatPct(LECTURE3_EX1_EXPECTED.jointProbability, 0)}; critical-path-only probability is also ${formatPct(LECTURE3_EX1_EXPECTED.criticalPathProbability, 0)}.`}
+            expectedLabel={t.academic.pert.ex1Expected(
+              LECTURE3_EX1_EXPECTED.criticalPath.join("–"),
+              enNum(LECTURE3_EX1_EXPECTED.criticalPathTe),
+              formatPercent(LECTURE3_EX1_EXPECTED.jointProbability, 0),
+              formatPercent(LECTURE3_EX1_EXPECTED.criticalPathProbability, 0),
+            )}
           />
-          <p className="mt-3 text-[12px] leading-relaxed text-slate-custom">
-            Discrepancies D1/D2 (blueprint §3.5): the board&apos;s f-row Te cell reads 12.17 but its own path total 22.17 uses 6.83 — 6.83 is used here;
-            the d-row σ² cell is unclear in the scan and 0.11 is used, as the board&apos;s σ_path 0.78 requires it.
-          </p>
+          <div className="mt-4">
+            <Callout tone="warning" title={t.academic.pert.dTitle}>
+              <p>{t.academic.pert.ex1Note}</p>
+            </Callout>
+          </div>
         </Card>
-        <Card title="Classroom — Lecture 3, Ex 2 (days)" subtitle={LECTURE3_EX2_SOURCE}>
+        <Card title={t.academic.pert.ex2Title} subtitle={t.academic.pert.ex2Source} className="min-w-0">
           <PertPanel
             activities={LECTURE3_EX2_ACTIVITIES}
-            unit="days"
+            unit={t.academic.common.days}
+            unitLatin="days"
             target={LECTURE3_EX2_EXPECTED.targetDays}
-            expectedLabel={`Expected: critical path ${LECTURE3_EX2_EXPECTED.criticalPath.join("–")}, te ${LECTURE3_EX2_EXPECTED.criticalPathTe} days. P(≤20 days) ≈ 98% is a DERIVED verification — the classroom sheet asks for P(20 days) but does not show the final step.`}
+            expectedLabel={t.academic.pert.ex2Expected(
+              LECTURE3_EX2_EXPECTED.criticalPath.join("–"),
+              enNum(LECTURE3_EX2_EXPECTED.criticalPathTe),
+            )}
           />
-          <p className="mt-3 text-[12px] leading-relaxed text-slate-custom">
-            The 98% figure is computed here from the lecture&apos;s own three-point estimates; it is not a value written on the board.
-          </p>
+          <div className="mt-4">
+            <Callout tone="info" title={t.academic.pert.ex2Title}>
+              <p>{t.academic.pert.ex2Note}</p>
+            </Callout>
+          </div>
         </Card>
       </div>
     </>
