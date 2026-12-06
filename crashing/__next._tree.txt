@@ -1,5 +1,5 @@
-:HL["/smart-academy-feasibility-platform/_next/static/chunks/1dwk0x17geim7.css","style"]
-:HL["/smart-academy-feasibility-platform/_next/static/media/07c7676b89ed2778-s.p.2bn3s6zvc0dyp.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/smart-academy-feasibility-platform/_next/static/chunks/33iqhwewpsrl9.css","style"]
+:HL["https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"crashing","h":96,"c":"$Q2"}]]
-0:{"b":"Mryw0GMc9jU3x6GhszSuP","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"NMoOngeFG8y4bn3VGOO8R","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
