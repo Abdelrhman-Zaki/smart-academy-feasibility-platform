@@ -1,4 +1,4 @@
 :HL["/smart-academy-feasibility-platform/_next/static/chunks/1dwk0x17geim7.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"/_not-found","h":96,"c":"$Q2"}]]
-0:{"b":"weF4x5nHwdPnZ6erbZ0cS","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"Mryw0GMc9jU3x6GhszSuP","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
