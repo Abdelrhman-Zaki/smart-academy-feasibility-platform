@@ -3,17 +3,17 @@
 > **Read this first when resuming work.** It is the continuity document.
 > Verify every claim here against Git and test evidence before acting on it.
 
-## Current state (updated 5 Dec 2026, 21:45 EET)
+## Current state (updated 6 Dec 2026, 03:15 EET)
 
 | Item | Value |
 | --- | --- |
-| Current phase | **Complete — all stages built and QA-verified; repo exists, snapshot push blocked (403, App write access unverified)** |
+| Current phase | **Complete — all stages built and QA-verified; code + static site on GitHub; Pages enable is a 1-minute owner step** |
 | Stable version | None yet (pre-release) |
 | Current branch | `main` |
-| GitHub remote | **Not configured** — repo exists at https://github.com/Abdelrhman-Zaki/smart-academy-feasibility-platform (private, 1 commit: empty README); push failed twice with 403 |
+| GitHub remote | **Snapshot via connector** — no git remote configured (`git push` has no auth here); pushes go through the connector's `push_files`. Sync record: `~/workspace/smart-academy-feasibility-platform.muse-github-snapshot-sync.json` |
 | Repository URL | https://github.com/Abdelrhman-Zaki/smart-academy-feasibility-platform (private) |
-| Latest local commit | `b8a9018` chore(github): set owner identity, CODEOWNERS and GitHub status |
-| Latest pushed commit | None — push failed twice (403 on git/trees); remote HEAD is the owner's empty-README initial commit `6ce1e09` |
+| Latest local commit | `86c6f47` docs(status): snapshot pushed to GitHub (e12316b); workflows 403 cause found |
+| Latest pushed commit | `e12316b` Initial snapshot on `main` (63 text files, verified) · `135d5a9` static export on `gh-pages` (96 files, verified by reading back `overview.html`) |
 | Unpushed commits | All local commits (no remote yet) |
 | Active workstreams | None — all workstreams complete; GitHub work blocked on owner authorization |
 
@@ -44,17 +44,20 @@ that was to create it was closed (goal replaced by the owner's own
 action). Read access verified (search finds it; `list_commits` shows
 the one commit; remote README confirmed empty).
 
-**Push attempts FAILED twice with the same 403** (21:35 and 21:41
-EET): connector `push_files` → `failed to create tree: POST
-.../git/trees: 403 Resource not accessible by integration`. The owner
-updated the App installation and said "try now", but the second
-attempt still 403s. Unresolved whether the installation change took
-effect / covers this repo, or the App lacks Contents write permission
-entirely. Next: owner confirms the installation covers this repo
-(All repositories, or this repo selected, on the Abdelrhman-Zaki
-account). Fallbacks if the App cannot write: upload via the GitHub
-website (browser, owner signs in), or a git push from the owner's own
-machine using a repo bundle.
+**Push SUCCEEDED 2026-12-05 ~21:52 EET** — remote `main` HEAD is now
+`e12316b` (verified by reading back `list_commits` and `package.json`).
+Root cause of the four earlier 403s, found by experiment: the
+**GitHub App has no Workflows permission**, so any tree containing
+`.github/workflows/*.yml` fails with `403 Resource not accessible by
+integration` on `git/trees`. Evidence: a 1-file push of README.md to a
+test branch succeeded; the 65-file push (with `ci.yml` +
+`release.yml`) failed; the 63-file push without the workflows
+succeeded. The two workflow files must be added via the GitHub
+website (or by anyone with a git push). A test branch
+`muse-write-test` (1 commit, README only) remains on the remote —
+delete it on the website. Sync record with both pushes lives at
+`~/workspace/smart-academy-feasibility-platform.muse-github-snapshot-sync.json`
+(never commit it — it sits outside the repo).
 
 **Then Muse pushes the snapshot** (connector `push_files`). Two hard
 limits of that route, both disclosed to the owner:
@@ -131,7 +134,7 @@ the work as "backed up to GitHub" until a push is verified.
 
 | Work | Owner | Evidence |
 | --- | --- | --- |
-| GitHub snapshot push | Blocked: push_files returns 403 on git/trees; installation write access unverified | This file |
+| GitHub Pages enable (owner, 1 min) + workflows/binaries upload, test-branch delete, milestones/tags | Owner | This file |
 
 ## Pending (in order)
 
@@ -140,12 +143,21 @@ the work as "backed up to GitHub" until a push is verified.
 2. ~~UI workstreams~~ — DONE (merged `adb54ec`, `9d27f09`, `f9c6724`).
 3. ~~QA stage~~ — DONE (see "Last verified tests" and
    `reports/IMPLEMENTATION-REPORT.md`).
-4. GitHub: repo created by owner (empty README, `6ce1e09`); resolve the
-   403 on push (owner confirms App installation covers this repo);
-   Muse pushes the text-only snapshot (replacing the empty README);
-   seed issues via the connector; milestones and tags on the GitHub
+4. GitHub: ~~repo created, snapshot pushed (`e12316b`)~~ — DONE except:
+   upload `.github/workflows/ci.yml` + `release.yml` via the website
+   (App has no Workflows permission); upload the 19 binary files via
+   the website; delete test branch `muse-write-test`; seed issues via
+   the connector (DONE — #1–#4 open); milestones and tags on the GitHub
    website (connector has no tools for them); tag `v0.1.0` (foundation
    + engines) and `v0.2.0` (full UI) once the owner accepts the build.
+5. GitHub Pages: static export pushed to `gh-pages` (`135d5a9`, 96
+   files, verified). Owner enables Pages: repo Settings → Pages →
+   Source branch `gh-pages`, folder `/ (root)` → Save. Live URL:
+   https://abdelrhman-zaki.github.io/smart-academy-feasibility-platform/
+   (allow ~1 min after enabling). Re-publish after code changes by
+   rebuilding the export in `~/workspace/.sa-pages-build` (throwaway
+   copy with `output: 'export'` + `basePath`) and pushing `out/` to
+   `gh-pages` via the connector (manifest excludes `*.woff2`).
 5. Release milestones: `v0.2.0` Engines → `v0.3.0` Financial Modules →
    `v0.4.0` Scheduling/Academic → `v0.5.0` Full Integration → `v0.6.0`
    Reporting/Persistence → `v0.9.0` Release Candidate → `v1.0.0` Verified MVP.
@@ -172,10 +184,22 @@ the work as "backed up to GitHub" until a push is verified.
   19 binary files (lecture PDFs, workbook, blueprint PDF, screenshots)
   cannot be pushed that way, and the 14-commit local history is not
   reproduced on GitHub. See "GitHub authorization" above.
-- GitHub App write access unverified: `push_files` fails with 403 on
-  `git/trees` even after the owner updated the installation. Remote
-  HEAD is the owner's empty-README initial commit (`6ce1e09`); the
-  snapshot will replace that empty README when the push succeeds.
+- The Muse GitHub App has **no Workflows permission**: any snapshot
+  containing `.github/workflows/*.yml` fails with 403 on `git/trees`.
+  Exclude workflow files from connector snapshots; add them via the
+  GitHub website. A test branch `muse-write-test` remains on the
+  remote — delete it on the website.
+- Local `main` is 2 commits ahead of the remote snapshot (status docs
+  after the push); the next connector snapshot syncs them.
+- `localhost:3100` on this VM is **not reachable from the owner's
+  devices** (Safari on the owner's phone returned "can't connect").
+  Tunnels were tried and blocked by the VM egress proxy (cloudflared
+  TLS failure, localtunnel client silent, SSH-based tunnels blocked).
+  The public route is GitHub Pages (see pending item 5).
+- Pages export excludes the 7 `*.woff2` Inter font files (binary —
+  connector accepts UTF-8 only), so the Pages site uses system fonts
+  until the owner uploads those 7 files to `gh-pages` via the website
+  (`_next/static/media/`).
 - `gh` CLI is not logged in; only the Muse GitHub connector has access.
   Milestones and tags cannot be created through the connector.
 

@@ -1,11 +1,12 @@
 "use client";
 /**
- * Module 5 — Scenario Analysis.
- * Three independent assumption sets (Conservative / Base / Optimistic).
- * Each card edits only its own scenario — editing one never touches the
- * others. Payback is formula-driven from each scenario's own monthly
- * cash flow; "not recovered within 36 months" is shown when it never
- * recovers. Operating profit is pre-tax, pre-depreciation.
+ * Module 5 — Scenario Analysis (redesigned).
+ * Comparison workspace: scenario cards are distinguishable by name and
+ * by an explicit Active/Inactive label (never colour alone); Admin and
+ * Other fixed costs are SEPARATE fields (the old merged field silently
+ * kept otherFixed — audit finding 10); scenarios can be DELETED with a
+ * localised inline confirmation (never window.confirm); the comparison
+ * table highlights the active column.
  */
 import { useState } from "react";
 import {
@@ -13,13 +14,14 @@ import {
   Button,
   Callout,
   Card,
-  DataTable,
   Field,
   NumberInput,
   PageHeader,
 } from "@/components/ui";
+import { Ltr } from "@/components/ui";
 import { ScenarioProfitChart } from "@/components/charts";
 import { useStudy } from "@/lib/store";
+import { useLocale } from "@/lib/i18n";
 import {
   breakEven,
   fixedCostPerMonth,
@@ -33,42 +35,64 @@ import {
 } from "@/lib/engines/finance";
 import { BASELINE_SCENARIOS } from "@/lib/data/baseline";
 import type { FinancialInputs, Scenario } from "@/lib/types";
-import { formatEGP, formatNumber, formatPct } from "@/lib/types";
 
 /** Session-unique counter for duplicated scenario ids (kept out of render scope). */
 let duplicateCounter = 0;
 
-/** One editable scenario card — owns its own draft, pushes only valid drafts. */
+/** Localised display name: baseline ids map to the dictionary; copies keep their base name + "(copy)". */
+function useScenarioName() {
+  const { t } = useLocale();
+  return (sc: Scenario | undefined): string => {
+    const names = t.business.scenarioNames;
+    if (!sc) return names.unknown;
+    if (sc.id === "conservative") return names.conservative;
+    if (sc.id === "base") return names.base;
+    if (sc.id === "optimistic") return names.optimistic;
+    const copy = /^copy-(conservative|base|optimistic)-\d+$/.exec(sc.id);
+    if (copy) {
+      const base = copy[1] === "conservative" ? names.conservative : copy[1] === "base" ? names.base : names.optimistic;
+      return `${base} ${names.copySuffix}`;
+    }
+    return sc.name;
+  };
+}
+
 function ScenarioCard({
   scenario,
+  displayName,
   isActive,
   onSelectActive,
   onDuplicate,
   onReset,
+  onDelete,
   canReset,
+  canDelete,
 }: {
   scenario: Scenario;
+  displayName: string;
   isActive: boolean;
   onSelectActive: () => void;
   onDuplicate: () => void;
   onReset: () => void;
+  onDelete: () => void;
   canReset: boolean;
+  canDelete: boolean;
 }) {
+  const { t, formatCurrencyEGP, formatNumber } = useLocale();
+  const s = t.business.scenarios;
   const { setStudy } = useStudy();
   const [draft, setDraft] = useState<FinancialInputs>(scenario.inputs);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // Reset the draft when a different scenario card is shown (React's
-  // "adjusting state during render" pattern — see the Financial page).
   const [prevScenarioId, setPrevScenarioId] = useState(scenario.id);
   if (prevScenarioId !== scenario.id) {
     setPrevScenarioId(scenario.id);
     setDraft(scenario.inputs);
     setErrors({});
+    setConfirmDelete(false);
   }
 
-  // Validate a draft and push it to the shared store only when valid.
-  // Runs in the field change handler, not in an effect.
   const commitDraft = (next: FinancialInputs) => {
     setDraft(next);
     const found = validateFinancialInputs(next);
@@ -100,97 +124,109 @@ function ScenarioCard({
 
   return (
     <Card
-      title={scenario.name}
-      subtitle={isActive ? "Active scenario — shown on the Overview dashboard" : "Inactive scenario"}
-      action={<Badge tone={isActive ? "teal" : "neutral"}>{isActive ? "Active" : "Inactive"}</Badge>}
+      className="min-w-0"
+      title={displayName}
+      subtitle={isActive ? s.cardActive : s.cardInactive}
+      action={<Badge tone={isActive ? "teal" : "neutral"}>{isActive ? s.activePill : s.inactivePill}</Badge>}
     >
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Price (EGP)" error={errors.price}>
-          <NumberInput value={draft.price} onChange={(n) => update({ price: n })} min={0} ariaLabel={`${scenario.name} price`} />
+        <Field label={s.priceLabel} error={errors.price}>
+          <NumberInput value={draft.price} onChange={(n) => update({ price: n })} min={0} ariaLabel={`${displayName} ${s.priceLabel}`} />
         </Field>
-        <Field label="Fee (% of price)" error={errors.paymentFeePct}>
-          <NumberInput value={draft.paymentFeePct * 100} onChange={(n) => update({ paymentFeePct: n / 100 })} min={0} max={100} step={0.1} ariaLabel={`${scenario.name} payment fee percent`} />
+        <Field label={s.feeLabel} error={errors.paymentFeePct}>
+          <NumberInput value={draft.paymentFeePct * 100} onChange={(n) => update({ paymentFeePct: n / 100 })} min={0} max={100} step={0.1} ariaLabel={`${displayName} ${s.feeLabel}`} />
         </Field>
-        <Field label="Instructor share" error={errors.instructorShare}>
-          <NumberInput value={draft.instructorShare} onChange={(n) => update({ instructorShare: n })} min={0} ariaLabel={`${scenario.name} instructor share`} />
+        <Field label={s.instructorLabel} error={errors.instructorShare}>
+          <NumberInput value={draft.instructorShare} onChange={(n) => update({ instructorShare: n })} min={0} ariaLabel={`${displayName} ${s.instructorLabel}`} />
         </Field>
-        <Field label="Support / enrolment" error={errors.supportCost}>
-          <NumberInput value={draft.supportCost} onChange={(n) => update({ supportCost: n })} min={0} ariaLabel={`${scenario.name} support cost`} />
+        <Field label={s.supportLabel} error={errors.supportCost}>
+          <NumberInput value={draft.supportCost} onChange={(n) => update({ supportCost: n })} min={0} ariaLabel={`${displayName} ${s.supportLabel}`} />
         </Field>
-        <Field label="Y1 enrolments / mo" error={errors["enrolmentsByYear.0"]}>
-          <NumberInput value={draft.enrolmentsByYear[0] ?? 0} onChange={(n) => updateYear(0, n)} min={0} ariaLabel={`${scenario.name} Year 1 enrolments`} />
+        <Field label={s.y1Label} error={errors["enrolmentsByYear.0"]}>
+          <NumberInput value={draft.enrolmentsByYear[0] ?? 0} onChange={(n) => updateYear(0, n)} min={0} ariaLabel={`${displayName} ${s.y1Label}`} />
         </Field>
-        <Field label="Y2 enrolments / mo" error={errors["enrolmentsByYear.1"]}>
-          <NumberInput value={draft.enrolmentsByYear[1] ?? 0} onChange={(n) => updateYear(1, n)} min={0} ariaLabel={`${scenario.name} Year 2 enrolments`} />
+        <Field label={s.y2Label} error={errors["enrolmentsByYear.1"]}>
+          <NumberInput value={draft.enrolmentsByYear[1] ?? 0} onChange={(n) => updateYear(1, n)} min={0} ariaLabel={`${displayName} ${s.y2Label}`} />
         </Field>
-        <Field label="Y3 enrolments / mo" error={errors["enrolmentsByYear.2"]}>
-          <NumberInput value={draft.enrolmentsByYear[2] ?? 0} onChange={(n) => updateYear(2, n)} min={0} ariaLabel={`${scenario.name} Year 3 enrolments`} />
+        <Field label={s.y3Label} error={errors["enrolmentsByYear.2"]}>
+          <NumberInput value={draft.enrolmentsByYear[2] ?? 0} onChange={(n) => updateYear(2, n)} min={0} ariaLabel={`${displayName} ${s.y3Label}`} />
         </Field>
-        <Field label="Investment I₀ (EGP)" error={errors.investment}>
-          <NumberInput value={draft.investment} onChange={(n) => update({ investment: n })} min={0} ariaLabel={`${scenario.name} investment`} />
+        <Field label={s.investmentLabel} error={errors.investment}>
+          <NumberInput value={draft.investment} onChange={(n) => update({ investment: n })} min={0} ariaLabel={`${displayName} ${s.investmentLabel}`} />
         </Field>
-        <Field label="Staff salaries / mo" error={errors.fixedStaff}>
-          <NumberInput value={draft.fixedStaff} onChange={(n) => update({ fixedStaff: n })} min={0} ariaLabel={`${scenario.name} staff salaries`} />
+        <Field label={s.staffLabel} error={errors.fixedStaff}>
+          <NumberInput value={draft.fixedStaff} onChange={(n) => update({ fixedStaff: n })} min={0} ariaLabel={`${displayName} ${s.staffLabel}`} />
         </Field>
-        <Field label="Hosting / mo" error={errors.hosting}>
-          <NumberInput value={draft.hosting} onChange={(n) => update({ hosting: n })} min={0} ariaLabel={`${scenario.name} hosting`} />
+        <Field label={s.hostingLabel} error={errors.hosting}>
+          <NumberInput value={draft.hosting} onChange={(n) => update({ hosting: n })} min={0} ariaLabel={`${displayName} ${s.hostingLabel}`} />
         </Field>
-        <Field label="Marketing / mo" error={errors.marketing}>
-          <NumberInput value={draft.marketing} onChange={(n) => update({ marketing: n })} min={0} ariaLabel={`${scenario.name} marketing`} />
+        <Field label={s.marketingLabel} error={errors.marketing}>
+          <NumberInput value={draft.marketing} onChange={(n) => update({ marketing: n })} min={0} ariaLabel={`${displayName} ${s.marketingLabel}`} />
         </Field>
-        <Field label="Admin + other / mo" error={errors.admin}>
-          <NumberInput
-            value={draft.admin + draft.otherFixed}
-            onChange={(n) => update({ admin: Math.max(0, n - draft.otherFixed), otherFixed: draft.otherFixed })}
-            min={0}
-            ariaLabel={`${scenario.name} admin plus other fixed`}
-          />
+        <Field label={s.adminLabel} error={errors.admin}>
+          <NumberInput value={draft.admin} onChange={(n) => update({ admin: n })} min={0} ariaLabel={`${displayName} ${s.adminLabel}`} />
+        </Field>
+        <Field label={s.otherLabel} error={errors.otherFixed}>
+          <NumberInput value={draft.otherFixed} onChange={(n) => update({ otherFixed: n })} min={0} ariaLabel={`${displayName} ${s.otherLabel}`} />
         </Field>
       </div>
 
-      <div className="mt-4 space-y-1 rounded-md bg-navy-50 px-4 py-3 text-[13px]">
+      <div className="mt-4 space-y-1 rounded-md bg-primary-50 px-4 py-3 text-supporting">
         <p>
-          <span className="font-semibold text-navy">Variable cost:</span> {formatEGP(v, 2)} / enrolment ·{" "}
-          <span className="font-semibold text-navy">Fixed cost:</span> {formatEGP(fixed)} / mo
+          <span className="font-semibold text-ink">{s.summaryVariable}</span> {formatCurrencyEGP(v, 2)} {s.summaryPerEnrolment} ·{" "}
+          <span className="font-semibold text-ink">{s.summaryFixed}</span> {formatCurrencyEGP(fixed)} {s.summaryPerMonth}
         </p>
         <p>
-          <span className="font-semibold text-navy">Year-1 operating profit:</span>{" "}
-          {formatEGP(years.years[0]?.profit ?? 0)} ·{" "}
-          <span className="font-semibold text-navy">3-year:</span> {formatEGP(years.totalProfit)}
+          <span className="font-semibold text-ink">{s.summaryY1Profit}</span>{" "}
+          {formatCurrencyEGP(years.years[0]?.profit ?? 0)} ·{" "}
+          <span className="font-semibold text-ink">{s.summaryY3}</span> {formatCurrencyEGP(years.totalProfit)}
         </p>
         <p>
-          <span className="font-semibold text-navy">Break-even:</span>{" "}
-          {be.defined ? `${formatNumber(be.thresholdCeil)} / mo (continuous ${formatNumber(be.continuous, 2)})` : "No break-even — contribution ≤ 0"}
+          <span className="font-semibold text-ink">{s.summaryBreakEven}</span>{" "}
+          {be.defined ? s.summaryContinuous(formatNumber(be.thresholdCeil), formatNumber(be.continuous, 2)) : s.summaryBreakEvenNone}
         </p>
       </div>
 
       {hasErrors && (
-        <p className="mt-2 text-[12px] font-medium text-accent">
-          Invalid edits — this card keeps showing the last valid assumptions until they are corrected.
-        </p>
+        <p className="mt-2 text-caption font-medium text-danger">{s.invalidNote}</p>
       )}
 
       <div className="mt-4 flex flex-wrap gap-2">
         {!isActive && (
-          <Button variant="primary" onClick={onSelectActive}>
-            Set as active
-          </Button>
+          <Button variant="primary" onClick={onSelectActive}>{s.setActive}</Button>
         )}
-        <Button variant="secondary" onClick={onDuplicate}>
-          Duplicate
-        </Button>
+        <Button variant="secondary" onClick={onDuplicate}>{s.duplicate}</Button>
         {canReset && (
-          <Button variant="secondary" onClick={onReset}>
-            Reset to baseline
-          </Button>
+          <Button variant="secondary" onClick={onReset}>{s.reset}</Button>
+        )}
+        {canDelete && !confirmDelete && (
+          <Button variant="danger" onClick={() => setConfirmDelete(true)}>{s.delete}</Button>
         )}
       </div>
+
+      {canDelete && confirmDelete && (
+        <div className="mt-3">
+          <Callout tone="danger" title={s.deleteConfirmTitle}>
+            {s.deleteConfirmBody(displayName)}
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button variant="danger" onClick={onDelete}>{s.deleteConfirmYes}</Button>
+              <Button variant="secondary" onClick={() => setConfirmDelete(false)}>{s.deleteCancel}</Button>
+            </div>
+          </Callout>
+        </div>
+      )}
+      {!canDelete && (
+        <p className="mt-3 text-caption text-muted">{s.cannotDeleteActive}</p>
+      )}
     </Card>
   );
 }
 
 export default function ScenariosPage() {
-  const { study, setStudy } = useStudy();
+  const { study, setStudy, deleteScenario } = useStudy();
+  const { t, formatCurrencyEGP, formatNumber, formatPercent } = useLocale();
+  const s = t.business.scenarios;
+  const scenarioName = useScenarioName();
 
   const duplicate = (scenario: Scenario) => {
     const copy: Scenario = {
@@ -229,13 +265,31 @@ export default function ScenariosPage() {
     return { sc, fixed, v, years, payback, be, roi, gross, finalCash: cashflow[35]?.cumulativeCash ?? 0 };
   });
 
+  const metricRows: { label: string; values: string[] }[] = [
+    { label: s.metricPrice, values: comparison.map((c) => formatCurrencyEGP(c.sc.inputs.price)) },
+    { label: s.metricY1, values: comparison.map((c) => formatNumber(c.sc.inputs.enrolmentsByYear[0] ?? 0)) },
+    { label: s.metricY2, values: comparison.map((c) => formatNumber(c.sc.inputs.enrolmentsByYear[1] ?? 0)) },
+    { label: s.metricY3, values: comparison.map((c) => formatNumber(c.sc.inputs.enrolmentsByYear[2] ?? 0)) },
+    { label: s.metricY1Revenue, values: comparison.map((c) => formatCurrencyEGP(c.years.years[0]?.revenue ?? 0)) },
+    { label: s.metricFixed, values: comparison.map((c) => formatCurrencyEGP(c.fixed)) },
+    { label: s.metricVariable, values: comparison.map((c) => formatCurrencyEGP(c.v, 2)) },
+    { label: s.metricY1Profit, values: comparison.map((c) => formatCurrencyEGP(c.years.years[0]?.profit ?? 0)) },
+    { label: s.metricY3Profit, values: comparison.map((c) => formatCurrencyEGP(c.years.totalProfit)) },
+    { label: s.metricBreakEven, values: comparison.map((c) => (c.be.defined ? formatNumber(c.be.thresholdCeil) : s.noBreakEven)) },
+    { label: s.metricBreakEvenRevenue, values: comparison.map((c) => (c.be.defined ? formatCurrencyEGP(c.be.revenue) : "—")) },
+    { label: s.metricFinalCash, values: comparison.map((c) => formatCurrencyEGP(c.finalCash)) },
+    { label: s.metricPayback, values: comparison.map((c) => (c.payback !== null ? s.paybackMonths(formatNumber(c.payback, 2)) : s.paybackNone)) },
+    { label: s.metricRoiNet, values: comparison.map((c) => (Number.isFinite(c.roi) ? formatPercent(c.roi) : "—")) },
+    { label: s.metricRoiGross, values: comparison.map((c) => (Number.isFinite(c.gross) ? formatPercent(c.gross) : "—")) },
+  ];
+
   return (
     <>
       <PageHeader
-        eyebrow="Module 5 · Scenario Analysis"
-        title="Scenario Comparison"
-        description="Three independent assumption sets. Edit any card — the others are untouched. The active scenario drives the Overview dashboard and the Financial Simulator."
-        actions={<Badge tone="navy">Active: {study.scenarios.find((s) => s.id === study.activeScenarioId)?.name ?? "—"}</Badge>}
+        eyebrow={s.eyebrow}
+        title={s.title}
+        description={s.description}
+        actions={<Badge tone="navy">{s.activeBadge(scenarioName(study.scenarios.find((sc) => sc.id === study.activeScenarioId) ?? study.scenarios[0]))}</Badge>}
       />
 
       <div className="mb-5 grid gap-5 xl:grid-cols-3">
@@ -243,61 +297,78 @@ export default function ScenariosPage() {
           <ScenarioCard
             key={sc.id}
             scenario={sc}
+            displayName={scenarioName(sc)}
             isActive={sc.id === study.activeScenarioId}
             onSelectActive={() => setStudy((prev) => ({ ...prev, activeScenarioId: sc.id }))}
             onDuplicate={() => duplicate(sc)}
             onReset={() => resetOne(sc)}
+            onDelete={() => deleteScenario(sc.id)}
             canReset={BASELINE_SCENARIOS.some((b) => b.id === sc.id)}
+            canDelete={sc.id !== study.activeScenarioId}
           />
         ))}
       </div>
 
       <div className="mb-5">
-        <Card title="Comparison table" subtitle="Every figure computed from each scenario's own assumption set — no shared shortcuts">
-          <DataTable
-            headers={["Metric", ...study.scenarios.map((s) => `${s.name}${s.id === study.activeScenarioId ? " ★" : ""}`)]}
-            rows={[
-              ["Course price", ...comparison.map((c) => formatEGP(c.sc.inputs.price))],
-              ["Year-1 enrolments / mo", ...comparison.map((c) => formatNumber(c.sc.inputs.enrolmentsByYear[0] ?? 0))],
-              ["Year-2 enrolments / mo", ...comparison.map((c) => formatNumber(c.sc.inputs.enrolmentsByYear[1] ?? 0))],
-              ["Year-3 enrolments / mo", ...comparison.map((c) => formatNumber(c.sc.inputs.enrolmentsByYear[2] ?? 0))],
-              ["Year-1 revenue", ...comparison.map((c) => formatEGP(c.years.years[0]?.revenue ?? 0))],
-              ["Fixed cost / mo", ...comparison.map((c) => formatEGP(c.fixed))],
-              ["Variable cost / enrolment", ...comparison.map((c) => formatEGP(c.v, 2))],
-              ["Year-1 operating profit", ...comparison.map((c) => formatEGP(c.years.years[0]?.profit ?? 0))],
-              ["3-year operating profit", ...comparison.map((c) => formatEGP(c.years.totalProfit))],
-              ["Break-even (threshold / mo)", ...comparison.map((c) => (c.be.defined ? formatNumber(c.be.thresholdCeil) : "No break-even"))],
-              ["Break-even revenue / mo", ...comparison.map((c) => (c.be.defined ? formatEGP(c.be.revenue) : "—"))],
-              ["Cumulative cash, month 36", ...comparison.map((c) => formatEGP(c.finalCash))],
-              ["Payback", ...comparison.map((c) => (c.payback !== null ? `${formatNumber(c.payback, 2)} months` : "Not recovered in 36 mo"))],
-              ["Net ROI (simple, 3-year)", ...comparison.map((c) => (Number.isFinite(c.roi) ? formatPct(c.roi) : "—"))],
-              ["Gross ratio (3-year)", ...comparison.map((c) => (Number.isFinite(c.gross) ? formatPct(c.gross) : "—"))],
-            ]}
-            caption="★ marks the active scenario. Operating profit is pre-tax, pre-depreciation. Payback is formula-driven from each scenario's own 36-month cash flow (Month 0 = −I₀)."
-          />
+        <Card title={s.comparisonTitle} subtitle={s.comparisonSubtitle}>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-table">
+              <thead>
+                <tr className="border-b border-border">
+                  <th scope="col" className="px-3 py-2 ps-0 text-start font-semibold text-ink-soft">{s.metricHeader}</th>
+                  {study.scenarios.map((sc) => {
+                    const isActive = sc.id === study.activeScenarioId;
+                    return (
+                      <th key={sc.id} scope="col" className={`px-3 py-2 text-end font-semibold ${isActive ? "bg-primary-50 text-ink" : "text-ink-soft"}`}>
+                        <Ltr>{scenarioName(sc)}</Ltr>
+                        {isActive && <span className="block text-caption font-semibold text-primary">{s.activeMarker}</span>}
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {metricRows.map((row) => (
+                  <tr key={row.label} className="border-b border-border last:border-0 hover:bg-bg">
+                    <th scope="row" className="px-3 py-2 ps-0 text-start font-medium text-ink">{row.label}</th>
+                    {row.values.map((val, i) => {
+                      const isActive = study.scenarios[i]?.id === study.activeScenarioId;
+                      return (
+                        <td key={i} className={`tnum whitespace-nowrap px-3 py-2 text-end ${isActive ? "bg-primary-50 font-semibold text-ink" : "text-ink-soft"}`}>
+                          {val}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-caption text-muted">{s.comparisonCaption}</p>
         </Card>
       </div>
 
-      <Card title="Operating profit by scenario" subtitle="Year-1 vs 3-year operating profit (pre-tax, pre-depreciation)">
+      <Card title={s.chartTitle} subtitle={s.chartSubtitle}>
         <ScenarioProfitChart
           data={comparison.map((c) => ({
-            name: c.sc.name,
+            name: scenarioName(c.sc),
             y1Profit: Math.round(c.years.years[0]?.profit ?? 0),
             totalProfit: Math.round(c.years.totalProfit),
           }))}
         />
         <div className="mt-3">
-          <Callout tone="info" title="Reading the comparison">
-            The difference between the scenarios is enrolment — roughly{" "}
-            {comparison.map((c) => c.sc.inputs.enrolmentsByYear[0] ?? 0).join(" vs ")} paid enrolments per month
-            in Year 1 — which is precisely what the platform exists to test. Current payback:{" "}
-            {comparison
-              .map(
-                (c) =>
-                  `${c.sc.name} ${c.payback !== null ? `about ${formatNumber(c.payback, 1)} months` : "not recovered in 36 months"}`,
-              )
-              .join(" · ")}
-            .
+          <Callout tone="info" title={s.readingTitle}>
+            {s.readingBody(
+              comparison.map((c) => formatNumber(c.sc.inputs.enrolmentsByYear[0] ?? 0)).join(" / "),
+              comparison
+                .map((c) =>
+                  s.readingPayback(
+                    scenarioName(c.sc),
+                    c.payback !== null ? s.readingPaybackAbout(formatNumber(c.payback, 1)) : s.readingPaybackNone,
+                  ),
+                )
+                .join(" · "),
+            )}
           </Callout>
         </div>
       </Card>

@@ -215,6 +215,7 @@ export function baselineStudy(): StudyState {
   return {
     version: STUDY_VERSION,
     title: "Smart Academy — Feasibility Study",
+    locale: "ar",
     scenarios: BASELINE_SCENARIOS,
     activeScenarioId: "base",
     activities: BASELINE_ACTIVITIES,

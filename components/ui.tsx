@@ -1,9 +1,43 @@
 "use client";
 /**
- * Design-system primitives — Blueprint §7 tokens, §8 mockups.
- * Navy #0F2A44, teal #0E7C7B, accent #B3402E, gold #C9A227, Inter.
+ * Design-system primitives — "Quiet Precision" (bilingual redesign, Dec 2026).
+ * Restrained palette (primary #2855A6, ink #172033, muted #667085,
+ * background #F7F8FA, surface #FFFFFF, border #E5E7EB), no gradients, no
+ * shadows beyond a hairline border, small consistent radii, logical CSS
+ * properties so RTL/LTR flips structurally.
+ *
+ * The exported API is unchanged (same component names and props) so the
+ * not-yet-redesigned screens keep working. All visible strings come from
+ * the dictionaries via useLocale() — no hardcoded text.
  */
 import React from "react";
+import { useLocale } from "@/lib/i18n";
+
+/**
+ * Explicit LTR context for formulas, math, identifiers and URLs embedded
+ * in RTL text. `unicode-bidi: isolate` keeps the bidi algorithm from
+ * reordering the wrapped content with its surroundings.
+ */
+export function Ltr({ children, className = "" }: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <span dir="ltr" style={{ unicodeBidi: "isolate" }} className={className}>
+      {children}
+    </span>
+  );
+}
+
+/** A math expression, always rendered in an explicit LTR context. */
+export function Formula({ children, className = "" }: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <Ltr className={`tnum ${className}`}>{children}</Ltr>
+  );
+}
 
 export function Card({ children, className = "", title, subtitle, action }: {
   children: React.ReactNode;
@@ -13,12 +47,12 @@ export function Card({ children, className = "", title, subtitle, action }: {
   action?: React.ReactNode;
 }) {
   return (
-    <section className={`rounded-lg border border-line bg-white shadow-[0_1px_2px_rgba(15,42,68,0.06)] ${className}`}>
+    <section className={`rounded-lg border border-border bg-surface ${className}`}>
       {(title || action) && (
-        <header className="flex items-start justify-between gap-3 border-b border-line px-5 py-3.5">
+        <header className="flex items-start justify-between gap-3 border-b border-border px-5 py-3.5">
           <div>
-            {title && <h2 className="text-[15px] font-semibold text-navy">{title}</h2>}
-            {subtitle && <p className="mt-0.5 text-[13px] text-slate-custom">{subtitle}</p>}
+            {title && <h2 className="text-subsection text-ink">{title}</h2>}
+            {subtitle && <p className="mt-0.5 text-supporting text-muted">{subtitle}</p>}
           </div>
           {action}
         </header>
@@ -37,9 +71,10 @@ export function PageHeader({ eyebrow, title, description, actions }: {
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-teal">{eyebrow}</p>
-        <h1 className="mt-1 text-[26px] font-bold leading-tight text-navy">{title}</h1>
-        {description && <p className="mt-1 max-w-3xl text-[14px] leading-relaxed text-slate-custom">{description}</p>}
+        {/* Letter-spacing only in LTR: it breaks Arabic letter joining. */}
+        <p className="text-caption font-semibold uppercase text-primary ltr:tracking-[0.14em]">{eyebrow}</p>
+        <h1 className="mt-1 text-title text-ink">{title}</h1>
+        {description && <p className="mt-1 max-w-3xl text-body text-muted">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -53,17 +88,17 @@ export function Kpi({ label, value, sub, tone = "navy" }: {
   tone?: "navy" | "teal" | "accent" | "gold" | "green";
 }) {
   const tones: Record<string, string> = {
-    navy: "border-l-navy",
-    teal: "border-l-teal",
-    accent: "border-l-accent",
-    gold: "border-l-gold",
-    green: "border-l-green",
+    navy: "border-s-primary",
+    teal: "border-s-teal",
+    accent: "border-s-danger",
+    gold: "border-s-warning",
+    green: "border-s-success",
   };
   return (
-    <div className={`rounded-lg border border-line border-l-4 ${tones[tone]} bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,42,68,0.06)]`}>
-      <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-custom">{label}</p>
-      <p className="mt-1 text-[22px] font-bold leading-none text-navy">{value}</p>
-      {sub && <p className="mt-1.5 text-[12px] leading-snug text-slate-custom">{sub}</p>}
+    <div className={`rounded-lg border border-border border-s-4 ${tones[tone]} bg-surface px-4 py-3`}>
+      <p className="text-label uppercase text-muted ltr:tracking-[0.1em]">{label}</p>
+      <p className="tnum mt-1 text-[22px] font-bold leading-none text-ink">{value}</p>
+      {sub && <p className="mt-1.5 text-caption leading-snug text-muted">{sub}</p>}
     </div>
   );
 }
@@ -73,15 +108,15 @@ export function Badge({ children, tone = "neutral" }: {
   tone?: "neutral" | "teal" | "accent" | "gold" | "green" | "navy";
 }) {
   const tones: Record<string, string> = {
-    neutral: "bg-navy-50 text-navy-700 border-line",
+    neutral: "bg-bg text-ink-soft border-border",
     teal: "bg-teal-100 text-teal-700 border-teal-200",
-    accent: "bg-accent-100 text-accent border-accent/30",
-    gold: "bg-gold-100 text-[#7a5f06] border-gold/40",
-    green: "bg-green-100 text-green border-green/30",
-    navy: "bg-navy text-white border-navy",
+    accent: "bg-danger-bg text-danger border-danger-border",
+    gold: "bg-warning-bg text-warning border-warning-border",
+    green: "bg-success-bg text-success border-success-border",
+    navy: "bg-primary text-white border-primary",
   };
   return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[12px] font-semibold ${tones[tone]}`}>
+    <span className={`inline-flex items-center rounded border px-2 py-0.5 text-caption font-semibold ${tones[tone]}`}>
       {children}
     </span>
   );
@@ -89,10 +124,11 @@ export function Badge({ children, tone = "neutral" }: {
 
 /** "Verified evidence" vs "Illustrative assumption" label — the product's core distinction. */
 export function EvidenceBadge({ kind }: { kind: "evidence" | "assumption" }) {
+  const { t } = useLocale();
   return kind === "evidence" ? (
-    <Badge tone="green">Verified evidence</Badge>
+    <Badge tone="green">{t.common.evidence}</Badge>
   ) : (
-    <Badge tone="gold">Illustrative assumption</Badge>
+    <Badge tone="gold">{t.common.assumption}</Badge>
   );
 }
 
@@ -105,10 +141,10 @@ export function Button({ children, onClick, variant = "primary", type = "button"
   className?: string;
 }) {
   const variants: Record<string, string> = {
-    primary: "bg-navy text-white hover:bg-navy-800 disabled:bg-navy/40",
-    secondary: "border border-line bg-white text-navy hover:bg-navy-50 disabled:text-slate-custom",
-    danger: "bg-accent text-white hover:bg-accent/90 disabled:bg-accent/40",
-    ghost: "text-teal hover:bg-teal-100 disabled:text-slate-custom",
+    primary: "bg-primary text-white hover:bg-primary-700 disabled:bg-primary/40",
+    secondary: "border border-border bg-surface text-ink hover:bg-bg disabled:text-muted",
+    danger: "bg-danger text-white hover:bg-danger/90 disabled:bg-danger/40",
+    ghost: "text-primary hover:bg-primary-50 disabled:text-muted",
   };
   return (
     <button
@@ -130,13 +166,16 @@ export function Field({ label, hint, error, children }: {
 }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-[12px] font-semibold text-navy-700">{label}</span>
+      <span className="mb-1 block text-label text-ink-soft">{label}</span>
       {children}
-      {hint && !error && <span className="mt-1 block text-[12px] text-slate-custom">{hint}</span>}
-      {error && <span className="mt-1 block text-[12px] font-medium text-accent">{error}</span>}
+      {hint && !error && <span className="mt-1 block text-caption text-muted">{hint}</span>}
+      {error && <span className="mt-1 block text-caption font-medium text-danger">{error}</span>}
     </label>
   );
 }
+
+const inputClass =
+  "w-full rounded-md border border-border bg-surface px-3 py-2 text-body text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:bg-bg";
 
 export function NumberInput({ value, onChange, min, max, step, disabled, ariaLabel }: {
   value: number;
@@ -160,7 +199,7 @@ export function NumberInput({ value, onChange, min, max, step, disabled, ariaLab
         const v = e.target.value === "" ? 0 : Number(e.target.value);
         if (Number.isFinite(v)) onChange(v);
       }}
-      className="w-full rounded-md border border-line bg-white px-3 py-2 text-[14px] text-navy outline-none focus:border-teal focus:ring-2 focus:ring-teal/20 disabled:bg-navy-50"
+      className={inputClass}
     />
   );
 }
@@ -178,7 +217,7 @@ export function TextInput({ value, onChange, placeholder, ariaLabel }: {
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full rounded-md border border-line bg-white px-3 py-2 text-[14px] text-navy outline-none focus:border-teal focus:ring-2 focus:ring-teal/20"
+      className={inputClass}
     />
   );
 }
@@ -194,7 +233,7 @@ export function Select({ value, onChange, options, ariaLabel }: {
       aria-label={ariaLabel}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full rounded-md border border-line bg-white px-3 py-2 text-[14px] text-navy outline-none focus:border-teal focus:ring-2 focus:ring-teal/20"
+      className={inputClass}
     >
       {options.map((o) => (
         <option key={o.value} value={o.value}>{o.label}</option>
@@ -204,18 +243,20 @@ export function Select({ value, onChange, options, ariaLabel }: {
 }
 
 /** Formula trace: formula, substituted values, result — every important output shows its working. */
-export function FormulaTrace({ formula, substitution, result, note }: {
+export function FormulaTrace({ label, formula, substitution, result, note }: {
+  label?: string;
   formula: string;
   substitution: string;
   result: string;
   note?: string;
 }) {
   return (
-    <div className="mt-3 rounded-md bg-navy-50 px-3.5 py-3 text-[13px] leading-relaxed">
-      <p className="font-semibold text-navy">{formula}</p>
-      <p className="mt-0.5 text-navy-700">{substitution}</p>
-      <p className="mt-0.5 font-bold text-teal-700">= {result}</p>
-      {note && <p className="mt-1 text-[12px] text-slate-custom">{note}</p>}
+    <div className="mt-3 rounded-md bg-primary-50 px-3.5 py-3 text-[13px] leading-relaxed">
+      {label && <p className="font-semibold text-ink">{label}</p>}
+      <p className="font-semibold text-ink"><Formula>{formula}</Formula></p>
+      <p className="mt-0.5 text-ink-soft"><Formula>{substitution}</Formula></p>
+      <p className="mt-0.5 font-bold text-primary-700"><Formula>= {result}</Formula></p>
+      {note && <p className="mt-1 text-caption text-muted">{note}</p>}
     </div>
   );
 }
@@ -226,10 +267,10 @@ export function Callout({ tone = "info", title, children }: {
   children: React.ReactNode;
 }) {
   const tones: Record<string, string> = {
-    info: "border-teal/40 bg-teal-100 text-navy",
-    warning: "border-gold/50 bg-gold-100 text-navy",
-    danger: "border-accent/40 bg-accent-100 text-navy",
-    success: "border-green/40 bg-green-100 text-navy",
+    info: "border-primary-100 bg-primary-50 text-ink",
+    warning: "border-warning-border bg-warning-bg text-ink",
+    danger: "border-danger-border bg-danger-bg text-ink",
+    success: "border-success-border bg-success-bg text-ink",
   };
   return (
     <div className={`rounded-md border px-4 py-3 text-[13px] leading-relaxed ${tones[tone]}`}>
@@ -246,12 +287,12 @@ export function DataTable({ headers, rows, caption }: {
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-[13px]">
-        {caption && <caption className="pb-2 text-left text-[12px] text-slate-custom">{caption}</caption>}
+      <table className="w-full border-collapse text-table">
+        {caption && <caption className="pb-2 text-start text-caption text-muted">{caption}</caption>}
         <thead>
-          <tr className="border-b border-line text-left">
+          <tr className="border-b border-border text-start">
             {headers.map((h, i) => (
-              <th key={i} scope="col" className={`px-3 py-2 font-semibold text-navy-700 ${i === 0 ? "pl-0" : ""} ${i > 0 ? "text-right" : ""}`}>
+              <th key={i} scope="col" className={`px-3 py-2 font-semibold text-ink-soft ${i === 0 ? "ps-0" : ""} ${i > 0 ? "text-end" : "text-start"}`}>
                 {h}
               </th>
             ))}
@@ -259,9 +300,9 @@ export function DataTable({ headers, rows, caption }: {
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i} className="border-b border-navy-100 last:border-0 hover:bg-navy-50/60">
+            <tr key={i} className="border-b border-border last:border-0 hover:bg-bg">
               {r.map((c, j) => (
-                <td key={j} className={`px-3 py-2 ${j === 0 ? "pl-0 font-medium text-navy" : "text-right text-navy-700 tabular-nums"}`}>
+                <td key={j} className={`px-3 py-2 ${j === 0 ? "ps-0 font-medium text-ink" : "tnum text-end text-ink-soft"}`}>
                   {c}
                 </td>
               ))}

@@ -6,6 +6,8 @@
 
 export type CurrencyCode = "EGP" | "USD" | "LE";
 
+import type { Locale } from "@/lib/i18n/types";
+
 /** Editable financial assumption set for one scenario. */
 export interface FinancialInputs {
   price: number; // EGP per paid enrolment
@@ -122,6 +124,11 @@ export interface TaxiInputs {
 export interface StudyState {
   version: number;
   title: string;
+  /** UI locale ('ar' default). Added by the bilingual redesign; older saved
+   *  studies without this field migrate to 'ar' on load (lib/store.tsx).
+   *  It is display-only — it never affects any financial or mathematical
+   *  value. */
+  locale: Locale;
   scenarios: Scenario[];
   activeScenarioId: string;
   activities: Activity[];

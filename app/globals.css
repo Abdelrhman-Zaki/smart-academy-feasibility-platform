@@ -1,7 +1,82 @@
 @import "tailwindcss";
 
+/*
+ * QUIET PRECISION — design system for the Smart Academy Feasibility Study
+ * Platform (complete UI redesign + bilingual, Dec 2026).
+ *
+ * Rules: restrained palette, no gradients, no glassmorphism, no neon, no
+ * decorative shapes, no emoji icons, restrained corner radii, restrained
+ * spacing, one shadow (a hairline border does most of the work). Semantic
+ * colours (green / amber / red) are used for success / warning / danger
+ * meaning only — never for decoration.
+ *
+ * Logical CSS properties only in new CSS (margin-inline, padding-inline,
+ * inset-inline, text-align: start/end) so RTL/LTR flips structurally.
+ * Never apply negative letter-spacing to Arabic text: letter-spacing is
+ * applied only under `ltr:` variants in components.
+ *
+ * LEGACY TOKENS: the navy/teal/accent/gold tokens below are kept so the
+ * not-yet-redesigned screens keep rendering exactly as before. Screen
+ * workstreams should use the Quiet Precision tokens instead and remove
+ * legacy-token usage when they redesign a screen.
+ */
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", "Inter", ui-sans-serif, system-ui,
+    -apple-system, "Segoe UI", sans-serif;
+
+  /* Quiet Precision palette */
+  --color-primary: #2855a6; /* primary interaction / important info only */
+  --color-primary-700: #1f4488;
+  --color-primary-100: #dbe5f5;
+  --color-primary-50: #eef2fa;
+  --color-ink: #172033;
+  --color-ink-soft: #3d465c;
+  --color-muted: #667085;
+  --color-bg: #f7f8fa;
+  --color-surface: #ffffff;
+  --color-border: #e5e7eb;
+  --color-border-strong: #d0d5dd;
+  --color-success: #1f7a4d;
+  --color-success-bg: #e6f2eb;
+  --color-success-border: #bcdcc8;
+  --color-warning: #8a5f0b;
+  --color-warning-bg: #faf3e3;
+  --color-warning-border: #ecd9a8;
+  --color-danger: #b3402e;
+  --color-danger-bg: #fbefea;
+  --color-danger-border: #f0c9c0;
+
+  /* Typography hierarchy (Tailwind v4 --text-* tokens) */
+  --text-display: 2rem;
+  --text-display--line-height: 1.2;
+  --text-display--font-weight: 700;
+  --text-title: 1.625rem;
+  --text-title--line-height: 1.25;
+  --text-title--font-weight: 700;
+  --text-section: 1.125rem;
+  --text-section--line-height: 1.35;
+  --text-section--font-weight: 600;
+  --text-subsection: 0.9375rem;
+  --text-subsection--line-height: 1.4;
+  --text-subsection--font-weight: 600;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.6;
+  --text-supporting: 0.8125rem;
+  --text-supporting--line-height: 1.55;
+  --text-table: 0.8125rem;
+  --text-table--line-height: 1.5;
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1.45;
+  --text-label: 0.75rem;
+  --text-label--line-height: 1.4;
+  --text-label--font-weight: 600;
+
+  /* Restrained corner radii — small and consistent */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* Legacy tokens — kept for not-yet-redesigned screens (see header note) */
   --color-navy: #0f2a44;
   --color-navy-800: #2a4a68;
   --color-navy-700: #33475c;
@@ -26,9 +101,14 @@ html {
 }
 
 body {
-  background: #f2f5f7;
-  color: #0f2a44;
+  background: var(--color-bg);
+  color: var(--color-ink);
   -webkit-font-smoothing: antialiased;
+}
+
+/* Financial values: tabular numerals so columns align in both locales. */
+.tnum {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Number inputs: hide spinners for a cleaner analytical look */
@@ -42,7 +122,7 @@ input[type="number"] {
   appearance: textfield;
 }
 
-/* ---- Print / PDF export ---- */
+/* ---- Print / PDF export (report prints via window.print()) ---- */
 @media print {
   body {
     background: #fff;

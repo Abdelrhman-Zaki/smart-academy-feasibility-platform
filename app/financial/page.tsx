@@ -1,10 +1,12 @@
 "use client";
 /**
- * Module 4 — Financial Feasibility & Simulator (core engine).
- * Editable inputs for the ACTIVE scenario. Edits are validated with
- * `validateFinancialInputs`; invalid edits show inline errors and the
- * outputs keep showing the last valid assumptions (badged "stale").
- * Every important output shows its formula, substituted values and result.
+ * Module 4 — Financial Feasibility & Simulator (redesigned).
+ * The simulator as an instrument: assumption groups, then a structured
+ * results table (named quantities with units — no wall of KPI cards,
+ * no giant decorative numbers), worked calculations with their
+ * formulas, the monthly model, investment separation, and sensitivity.
+ * Edits are validated; only valid drafts reach the store, and invalid
+ * edits keep showing the last valid assumptions with a badge.
  * Operating profit is pre-tax, pre-depreciation — never "net profit".
  */
 import { useMemo, useState } from "react";
@@ -15,14 +17,15 @@ import {
   DataTable,
   EvidenceBadge,
   Field,
+  Formula,
   FormulaTrace,
-  Kpi,
   NumberInput,
   PageHeader,
   Select,
 } from "@/components/ui";
 import { SensitivityChart } from "@/components/charts";
 import { useStudy } from "@/lib/store";
+import { useLocale } from "@/lib/i18n";
 import {
   breakEven,
   contributionMarginPct,
@@ -54,30 +57,42 @@ import {
   PLATFORM_BUDGET_BREAKDOWN,
 } from "@/lib/data/baseline";
 import type { FinancialInputs } from "@/lib/types";
-import { formatEGP, formatNumber, formatPct } from "@/lib/types";
 
 const MODEL_VOLUMES = [0, 50, 103, 150, 220, 330, 400];
-const SENSITIVITY_VARS: { key: SensitivityVariable; label: string }[] = [
-  { key: "price", label: "Price" },
-  { key: "volume", label: "Enrolment volume" },
-  { key: "fixed", label: "Fixed cost" },
-  { key: "variable", label: "Variable cost" },
-  { key: "fee", label: "Payment fee rate" },
-];
+
+/** Results row: label + note (start), value (end, tabular). */
+function ResultRow({ label, value, note, strong }: {
+  label: string;
+  value: string;
+  note?: string;
+  strong?: boolean;
+}) {
+  return (
+    <tr className="border-b border-border last:border-0">
+      <th scope="row" className={`py-2.5 pe-3 text-start text-body font-medium text-ink ${strong ? "font-semibold" : ""}`}>
+        {label}
+        {note && <span className="block text-caption font-normal text-muted">{note}</span>}
+      </th>
+      <td className={`tnum whitespace-nowrap py-2.5 text-end text-body text-ink ${strong ? "font-bold" : ""}`}>{value}</td>
+    </tr>
+  );
+}
 
 export default function FinancialPage() {
   const { study, setStudy } = useStudy();
+  const { t, formatNumber, formatCurrencyEGP, formatPercent } = useLocale();
+  const f = t.business.financial;
   const active =
     study.scenarios.find((s) => s.id === study.activeScenarioId) ?? study.scenarios[0];
+  const names = t.business.scenarioNames;
+  const scenarioDisplay = active
+    ? active.id === "conservative" ? names.conservative : active.id === "base" ? names.base : active.id === "optimistic" ? names.optimistic : active.name
+    : "";
   const stored = active?.inputs;
 
-  // Draft inputs: validated locally; only valid drafts reach the store.
   const [draft, setDraft] = useState<FinancialInputs | null>(stored ?? null);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  // Reset the draft when the active scenario changes. This is React's
-  // "adjusting state during render" pattern: the draft is derived from
-  // the active scenario, so it is reset here rather than in an effect.
   const [prevScenarioId, setPrevScenarioId] = useState(study.activeScenarioId);
   if (prevScenarioId !== study.activeScenarioId) {
     setPrevScenarioId(study.activeScenarioId);
@@ -85,9 +100,6 @@ export default function FinancialPage() {
     setErrors({});
   }
 
-  // Validate a draft and push it to the shared store only when valid.
-  // This runs in the field change handler (an event handler), not in an
-  // effect, so an invalid draft never overwrites the last valid inputs.
   const commitDraft = (next: FinancialInputs) => {
     setDraft(next);
     const found = validateFinancialInputs(next);
@@ -104,7 +116,7 @@ export default function FinancialPage() {
     }
   };
 
-  const inputs = stored; // last valid assumptions — the only ones displayed
+  const inputs = stored;
   const hasErrors = Object.keys(errors).length > 0;
 
   const derived = useMemo(() => {
@@ -124,11 +136,7 @@ export default function FinancialPage() {
   }, [inputs]);
 
   if (!draft || !inputs || !active || !derived) {
-    return (
-      <Callout tone="danger" title="No active scenario">
-        The study has no scenario to display.
-      </Callout>
-    );
+    return <Callout tone="danger" title={f.noScenarioTitle}>{f.noScenarioBody}</Callout>;
   }
 
   const update = (patch: Partial<FinancialInputs>) => commitDraft({ ...draft, ...patch });
@@ -149,16 +157,16 @@ export default function FinancialPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Module 4 · Financial Feasibility & Simulator"
-        title="Financial Feasibility & Simulator"
-        description="Edit any assumption for the active scenario and every output recomputes. The payment fee is price-linked: change the price and the variable cost follows it. All profit figures are operating profit — pre-tax, pre-depreciation."
+        eyebrow={f.eyebrow}
+        title={f.title}
+        description={f.description}
         actions={
           <>
-            <Badge tone="navy">Editing: {active.name}</Badge>
+            <Badge tone="navy">{f.editingBadge(scenarioDisplay)}</Badge>
             {hasErrors ? (
-              <Badge tone="accent">Invalid edits — showing last valid assumptions</Badge>
+              <Badge tone="accent">{f.invalidBadge}</Badge>
             ) : (
-              <Badge tone="green">Assumptions valid</Badge>
+              <Badge tone="green">{f.validBadge}</Badge>
             )}
           </>
         }
@@ -166,271 +174,310 @@ export default function FinancialPage() {
 
       {contribution <= 0 && (
         <div className="mb-5">
-          <Callout tone="danger" title="No break-even exists at these assumptions">
-            {be.defined
-              ? "Unexpected state — break-even was computed despite non-positive contribution."
-              : be.reason}{" "}
-            Contribution per enrolment is {formatEGP(contribution, 2)} (price {formatEGP(inputs.price)} −
-            variable cost {formatEGP(v, 2)}). Raise the price above the variable cost to restore a break-even.
+          <Callout tone="danger" title={f.noBreakEvenTitle}>
+            {be.defined ? f.noBreakEvenUnexpected : be.reason}{" "}
+            {f.noBreakEvenBody(formatCurrencyEGP(contribution, 2), formatCurrencyEGP(inputs.price), formatCurrencyEGP(v, 2))}
           </Callout>
         </div>
       )}
 
       <div className="mb-5 grid gap-5 lg:grid-cols-5">
-        <Card title="Assumptions — price & volume" className="lg:col-span-2">
+        <Card title={f.priceVolumeTitle} className="lg:col-span-2">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Course price (EGP / enrolment)" error={errors.price}>
-              <NumberInput value={draft.price} onChange={(n) => update({ price: n })} min={0} ariaLabel="Course price" />
+            <Field label={f.priceLabel} error={errors.price}>
+              <NumberInput value={draft.price} onChange={(n) => update({ price: n })} min={0} ariaLabel={f.priceLabel} />
             </Field>
-            <Field label="Payment fee (% of price)" hint={`= ${formatEGP(fee, 2)} per enrolment at this price`} error={errors.paymentFeePct}>
-              <NumberInput value={draft.paymentFeePct * 100} onChange={(n) => update({ paymentFeePct: n / 100 })} min={0} max={100} step={0.1} ariaLabel="Payment fee percent" />
+            <Field label={f.feeLabel} hint={f.feeHint(formatCurrencyEGP(fee, 2))} error={errors.paymentFeePct}>
+              <NumberInput value={draft.paymentFeePct * 100} onChange={(n) => update({ paymentFeePct: n / 100 })} min={0} max={100} step={0.1} ariaLabel={f.feeLabel} />
             </Field>
-            <Field label="Instructor share (EGP / enrolment)" error={errors.instructorShare}>
-              <NumberInput value={draft.instructorShare} onChange={(n) => update({ instructorShare: n })} min={0} ariaLabel="Instructor share per enrolment" />
+            <Field label={f.instructorLabel} error={errors.instructorShare}>
+              <NumberInput value={draft.instructorShare} onChange={(n) => update({ instructorShare: n })} min={0} ariaLabel={f.instructorLabel} />
             </Field>
-            <Field label="Support & materials (EGP / enrolment)" error={errors.supportCost}>
-              <NumberInput value={draft.supportCost} onChange={(n) => update({ supportCost: n })} min={0} ariaLabel="Support and material cost per enrolment" />
+            <Field label={f.supportLabel} error={errors.supportCost}>
+              <NumberInput value={draft.supportCost} onChange={(n) => update({ supportCost: n })} min={0} ariaLabel={f.supportLabel} />
             </Field>
-            <Field label="Year-1 enrolments / mo" error={errors["enrolmentsByYear.0"]}>
-              <NumberInput value={draft.enrolmentsByYear[0] ?? 0} onChange={(n) => updateYear(0, n)} min={0} ariaLabel="Year 1 paid enrolments per month" />
+            <Field label={f.y1Label} error={errors["enrolmentsByYear.0"]}>
+              <NumberInput value={draft.enrolmentsByYear[0] ?? 0} onChange={(n) => updateYear(0, n)} min={0} ariaLabel={f.y1Label} />
             </Field>
-            <Field label="Year-2 enrolments / mo" error={errors["enrolmentsByYear.1"]}>
-              <NumberInput value={draft.enrolmentsByYear[1] ?? 0} onChange={(n) => updateYear(1, n)} min={0} ariaLabel="Year 2 paid enrolments per month" />
+            <Field label={f.y2Label} error={errors["enrolmentsByYear.1"]}>
+              <NumberInput value={draft.enrolmentsByYear[1] ?? 0} onChange={(n) => updateYear(1, n)} min={0} ariaLabel={f.y2Label} />
             </Field>
-            <Field label="Year-3 enrolments / mo" error={errors["enrolmentsByYear.2"]}>
-              <NumberInput value={draft.enrolmentsByYear[2] ?? 0} onChange={(n) => updateYear(2, n)} min={0} ariaLabel="Year 3 paid enrolments per month" />
+            <Field label={f.y3Label} error={errors["enrolmentsByYear.2"]}>
+              <NumberInput value={draft.enrolmentsByYear[2] ?? 0} onChange={(n) => updateYear(2, n)} min={0} ariaLabel={f.y3Label} />
             </Field>
-            <Field label="Optional subscription revenue (EGP / mo)" hint="Excluded from Base revenue until take-up is evidenced" error={errors.subscriptionMonthly}>
-              <NumberInput value={draft.subscriptionMonthly} onChange={(n) => update({ subscriptionMonthly: n })} min={0} ariaLabel="Optional subscription revenue per month" />
+            <Field label={f.subscriptionLabel} hint={f.subscriptionHint} error={errors.subscriptionMonthly}>
+              <NumberInput value={draft.subscriptionMonthly} onChange={(n) => update({ subscriptionMonthly: n })} min={0} ariaLabel={f.subscriptionLabel} />
             </Field>
           </div>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
-            <Field label="Enrolment pattern">
+            <Field label={f.patternLabel}>
               <Select
                 value={draft.enrolmentMode}
                 onChange={(val) => update({ enrolmentMode: val === "ramp" ? "ramp" : "yearly" })}
                 options={[
-                  { value: "yearly", label: "Yearly averages" },
-                  { value: "ramp", label: "Monthly growth ramp" },
+                  { value: "yearly", label: f.patternYearly },
+                  { value: "ramp", label: f.patternRamp },
                 ]}
-                ariaLabel="Enrolment pattern"
+                ariaLabel={f.patternLabel}
               />
             </Field>
             {draft.enrolmentMode === "ramp" && (
               <>
-                <Field label="Ramp start (month-1 enrolments)" error={errors.rampStart}>
-                  <NumberInput value={draft.rampStart} onChange={(n) => update({ rampStart: n })} min={0} ariaLabel="Ramp start enrolments" />
+                <Field label={f.rampStartLabel} error={errors.rampStart}>
+                  <NumberInput value={draft.rampStart} onChange={(n) => update({ rampStart: n })} min={0} ariaLabel={f.rampStartLabel} />
                 </Field>
-                <Field label="Monthly growth (%)" error={errors.monthlyGrowthPct}>
-                  <NumberInput value={draft.monthlyGrowthPct * 100} onChange={(n) => update({ monthlyGrowthPct: n / 100 })} step={0.1} ariaLabel="Monthly growth percent" />
+                <Field label={f.rampGrowthLabel} error={errors.monthlyGrowthPct}>
+                  <NumberInput value={draft.monthlyGrowthPct * 100} onChange={(n) => update({ monthlyGrowthPct: n / 100 })} step={0.1} ariaLabel={f.rampGrowthLabel} />
                 </Field>
               </>
             )}
           </div>
         </Card>
 
-        <Card title="Assumptions — fixed costs & investment" className="lg:col-span-3">
+        <Card title={f.fixedTitle} className="lg:col-span-3">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label="Fixed staff salaries (EGP / mo)" hint="Linked to the Technical personnel table" error={errors.fixedStaff}>
-              <NumberInput value={draft.fixedStaff} onChange={(n) => update({ fixedStaff: n })} min={0} ariaLabel="Fixed staff salaries per month" />
+            <Field label={f.staffLabel} hint={f.staffHint} error={errors.fixedStaff}>
+              <NumberInput value={draft.fixedStaff} onChange={(n) => update({ fixedStaff: n })} min={0} ariaLabel={f.staffLabel} />
             </Field>
-            <Field label="Hosting + LMS licences (EGP / mo)" error={errors.hosting}>
-              <NumberInput value={draft.hosting} onChange={(n) => update({ hosting: n })} min={0} ariaLabel="Hosting cost per month" />
+            <Field label={f.hostingLabel} error={errors.hosting}>
+              <NumberInput value={draft.hosting} onChange={(n) => update({ hosting: n })} min={0} ariaLabel={f.hostingLabel} />
             </Field>
-            <Field label="Marketing (EGP / mo)" error={errors.marketing}>
-              <NumberInput value={draft.marketing} onChange={(n) => update({ marketing: n })} min={0} ariaLabel="Marketing cost per month" />
+            <Field label={f.marketingLabel} error={errors.marketing}>
+              <NumberInput value={draft.marketing} onChange={(n) => update({ marketing: n })} min={0} ariaLabel={f.marketingLabel} />
             </Field>
-            <Field label="Administrative (EGP / mo)" error={errors.admin}>
-              <NumberInput value={draft.admin} onChange={(n) => update({ admin: n })} min={0} ariaLabel="Administrative cost per month" />
+            <Field label={f.adminLabel} error={errors.admin}>
+              <NumberInput value={draft.admin} onChange={(n) => update({ admin: n })} min={0} ariaLabel={f.adminLabel} />
             </Field>
-            <Field label="Other fixed (EGP / mo)" error={errors.otherFixed}>
-              <NumberInput value={draft.otherFixed} onChange={(n) => update({ otherFixed: n })} min={0} ariaLabel="Other fixed cost per month" />
+            <Field label={f.otherLabel} error={errors.otherFixed}>
+              <NumberInput value={draft.otherFixed} onChange={(n) => update({ otherFixed: n })} min={0} ariaLabel={f.otherLabel} />
             </Field>
-            <Field label="Initial business investment I₀ (EGP)" hint="Platform build budget is separate — see below" error={errors.investment}>
-              <NumberInput value={draft.investment} onChange={(n) => update({ investment: n })} min={0} ariaLabel="Initial business investment" />
+            <Field label={f.investmentLabel} hint={f.investmentHint} error={errors.investment}>
+              <NumberInput value={draft.investment} onChange={(n) => update({ investment: n })} min={0} ariaLabel={f.investmentLabel} />
             </Field>
           </div>
-          <div className="mt-4 rounded-md bg-navy-50 px-4 py-3 text-[14px]">
+          <div className="mt-4 rounded-md bg-primary-50 px-4 py-3 text-body">
             <p>
-              <span className="font-semibold text-navy">Fixed cost F = </span>
-              {formatEGP(inputs.fixedStaff)} + {formatEGP(inputs.hosting)} + {formatEGP(inputs.marketing)} +{" "}
-              {formatEGP(inputs.admin)} + {formatEGP(inputs.otherFixed)} ={" "}
-              <strong>{formatEGP(fixed)} / month</strong>
+              <span className="font-semibold text-ink">{f.fixedFormulaLabel} </span>
+              <Formula>
+                {formatCurrencyEGP(inputs.fixedStaff)} + {formatCurrencyEGP(inputs.hosting)} + {formatCurrencyEGP(inputs.marketing)} +{" "}
+                {formatCurrencyEGP(inputs.admin)} + {formatCurrencyEGP(inputs.otherFixed)} ={" "}
+                <strong>{formatCurrencyEGP(fixed)} {f.perMonth}</strong>
+              </Formula>
             </p>
             <p className="mt-1">
-              <span className="font-semibold text-navy">Variable cost v = </span>
-              {formatEGP(inputs.instructorShare)} + {formatEGP(inputs.supportCost)} + {formatPct(inputs.paymentFeePct, 1)} ×{" "}
-              {formatEGP(inputs.price)} = <strong>{formatEGP(v, 2)} / enrolment</strong> (fee-linked — it moves
-              with the price)
+              <span className="font-semibold text-ink">{f.variableFormulaLabel} </span>
+              <Formula>
+                {formatCurrencyEGP(inputs.instructorShare)} + {formatCurrencyEGP(inputs.supportCost)} + {formatPercent(inputs.paymentFeePct, 1)} ×{" "}
+                {formatCurrencyEGP(inputs.price)} = <strong>{formatCurrencyEGP(v, 2)} {f.variableFormulaSuffix}</strong>
+              </Formula>{" "}
+              <span className="text-caption text-muted">{f.variableFormulaNote}</span>
             </p>
           </div>
         </Card>
       </div>
 
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
-        <Kpi label="Monthly revenue (Year 1)" value={formatEGP(monthRevenue)} sub={`${formatNumber(x1)} enrolments × ${formatEGP(inputs.price)}`} tone="teal" />
-        <Kpi label="Total cost / mo (Year 1)" value={formatEGP(monthTotal)} sub={`Fixed ${formatEGP(fixed)} + variable ${formatEGP(v * x1)}`} tone="navy" />
-        <Kpi label="Operating profit / mo" value={formatEGP(monthProfit)} sub="Pre-tax, pre-depreciation" tone={monthProfit >= 0 ? "green" : "accent"} />
-        <Kpi label="Unit cost (Year 1)" value={uc !== null ? formatEGP(uc, 2) : "—"} sub={uc !== null ? "Total cost ÷ enrolments" : "No units — never Infinity"} tone="navy" />
-        <Kpi label="Contribution / enrolment" value={formatEGP(contribution, 2)} sub={`Margin ${formatPct(contributionMarginPct(inputs.price, v))} of price`} tone="navy" />
-        <Kpi label="Marginal cost" value={formatEGP(mc, 2)} sub="Constant in the linear model (= v)" tone="navy" />
-        <Kpi label="Break-even" value={be.defined ? `${formatNumber(be.thresholdCeil)} / mo` : "—"} sub={be.defined ? `Continuous ${formatNumber(be.continuous, 2)} · revenue ${formatEGP(be.revenue)}` : "Undefined — contribution ≤ 0"} tone="teal" />
-        <Kpi label="Profit margin (Year 1)" value={formatPct(margin)} sub="Operating profit ÷ revenue" tone="navy" />
-        <Kpi label="Payback" value={payback !== null ? `${formatNumber(payback, 2)} months` : "Not recovered"} sub={payback !== null ? "First month cumulative cash ≥ 0" : "Not recovered within 36 months"} tone="teal" />
-        <Kpi label="Net ROI (simple, 3-year)" value={Number.isFinite(roi) ? formatPct(roi) : "—"} sub="3-yr profit − I₀, ÷ I₀" tone="gold" />
-        <Kpi label="Gross ratio (3-year)" value={Number.isFinite(gross) ? formatPct(gross) : "—"} sub="3-yr profit ÷ I₀ — NOT net ROI" tone="gold" />
-        <Kpi label="3-year operating profit" value={formatEGP(years.totalProfit)} sub={`Year-1 profit ${formatEGP(years.years[0]?.profit ?? 0)}`} tone="green" />
+      {/* Results — structured table, not a 12-KPI wall. */}
+      <div className="mb-5">
+        <Card title={f.outputsTitle} subtitle={f.outputsSubtitle}>
+          <div className="grid gap-x-10 lg:grid-cols-2">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse">
+                <tbody>
+                  <ResultRow label={f.outRevenue} value={formatCurrencyEGP(monthRevenue)} note={f.outRevenueNote(formatNumber(x1), formatCurrencyEGP(inputs.price))} />
+                  <ResultRow label={f.outTotalCost} value={formatCurrencyEGP(monthTotal)} note={f.outTotalCostNote(formatCurrencyEGP(fixed), formatCurrencyEGP(v * x1))} />
+                  <ResultRow label={f.outProfit} value={formatCurrencyEGP(monthProfit)} note={f.outProfitNote} strong />
+                  <ResultRow label={f.outUnitCost} value={uc !== null ? formatCurrencyEGP(uc, 2) : "—"} note={uc !== null ? f.outUnitCostNote : f.outUnitCostNone} />
+                  <ResultRow label={f.outContribution} value={formatCurrencyEGP(contribution, 2)} note={f.outContributionNote(formatPercent(contributionMarginPct(inputs.price, v)))} />
+                  <ResultRow label={f.outMarginal} value={formatCurrencyEGP(mc, 2)} note={f.outMarginalNote} />
+                </tbody>
+              </table>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse">
+                <tbody>
+                  <ResultRow label={f.outBreakEven} value={be.defined ? `${formatNumber(be.thresholdCeil)} ${f.perMonth}` : "—"} note={be.defined ? f.outBreakEvenNote(formatNumber(be.continuous, 2), formatCurrencyEGP(be.revenue)) : f.outBreakEvenNone} />
+                  <ResultRow label={f.outMargin} value={formatPercent(margin)} note={f.outMarginNote} />
+                  <ResultRow label={f.outPayback} value={payback !== null ? `${formatNumber(payback, 2)} ${f.monthsUnit}` : "—"} note={payback !== null ? f.outPaybackNote : f.outPaybackNone} />
+                  <ResultRow label={f.outRoiNet} value={Number.isFinite(roi) ? formatPercent(roi) : "—"} note={f.outRoiNetNote} />
+                  <ResultRow label={f.outRoiGross} value={Number.isFinite(gross) ? formatPercent(gross) : "—"} note={f.outRoiGrossNote} />
+                  <ResultRow label={f.outY3Profit} value={formatCurrencyEGP(years.totalProfit)} note={f.outY3ProfitNote(formatCurrencyEGP(years.years[0]?.profit ?? 0))} />
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Card>
       </div>
 
       <div className="mb-5 grid gap-5 lg:grid-cols-2">
-        <Card title="Worked calculations — Year-1 month" subtitle="Formula, substituted values, result">
+        <Card title={f.workedTitle} subtitle={f.workedSubtitle} className="min-w-0">
           <FormulaTrace
-            formula="Variable cost per enrolment: v = instructor share + support cost + fee% × price"
-            substitution={`v = ${formatEGP(inputs.instructorShare)} + ${formatEGP(inputs.supportCost)} + ${formatPct(inputs.paymentFeePct, 1)} × ${formatEGP(inputs.price)}`}
-            result={`${formatEGP(v, 2)} per enrolment`}
+            label={f.traceVariableLabel}
+            formula="v = instructor share + support cost + fee% × price"
+            substitution={`v = ${formatCurrencyEGP(inputs.instructorShare)} + ${formatCurrencyEGP(inputs.supportCost)} + ${formatPercent(inputs.paymentFeePct, 1)} × ${formatCurrencyEGP(inputs.price)}`}
+            result={formatCurrencyEGP(v, 2)}
           />
           <FormulaTrace
-            formula="Contribution per enrolment: price − v"
-            substitution={`Contribution = ${formatEGP(inputs.price)} − ${formatEGP(v, 2)}`}
-            result={formatEGP(contribution, 2)}
+            label={f.traceContributionLabel}
+            formula="price − v"
+            substitution={`${formatCurrencyEGP(inputs.price)} − ${formatCurrencyEGP(v, 2)}`}
+            result={formatCurrencyEGP(contribution, 2)}
           />
           <FormulaTrace
-            formula="Total cost: C(x) = F + v·x"
-            substitution={`C(${formatNumber(x1)}) = ${formatEGP(fixed)} + ${formatEGP(v, 2)} × ${formatNumber(x1)}`}
-            result={formatEGP(monthTotal)}
+            label={f.traceTotalLabel}
+            formula="C(x) = F + v·x"
+            substitution={`C(${formatNumber(x1)}) = ${formatCurrencyEGP(fixed)} + ${formatCurrencyEGP(v, 2)} × ${formatNumber(x1)}`}
+            result={formatCurrencyEGP(monthTotal)}
           />
           <FormulaTrace
-            formula="Revenue: R(x) = price × x (+ subscription)"
-            substitution={`R(${formatNumber(x1)}) = ${formatEGP(inputs.price)} × ${formatNumber(x1)}${inputs.subscriptionMonthly > 0 ? ` + ${formatEGP(inputs.subscriptionMonthly)} subscription` : ""}`}
-            result={formatEGP(monthRevenue)}
+            label={f.traceRevenueLabel}
+            formula="R(x) = price × x (+ subscription)"
+            substitution={`R(${formatNumber(x1)}) = ${formatCurrencyEGP(inputs.price)} × ${formatNumber(x1)}${inputs.subscriptionMonthly > 0 ? ` + ${formatCurrencyEGP(inputs.subscriptionMonthly)}` : ""}`}
+            result={formatCurrencyEGP(monthRevenue)}
           />
           <FormulaTrace
-            formula="Operating profit (pre-tax, pre-depreciation): R(x) − C(x)"
-            substitution={`${formatEGP(monthRevenue)} − ${formatEGP(monthTotal)}`}
-            result={formatEGP(monthProfit)}
+            label={f.traceProfitLabel}
+            formula="R(x) − C(x)"
+            substitution={`${formatCurrencyEGP(monthRevenue)} − ${formatCurrencyEGP(monthTotal)}`}
+            result={formatCurrencyEGP(monthProfit)}
           />
           <FormulaTrace
-            formula="Unit cost: UC = C(x) / x"
-            substitution={x1 === 0 ? "x = 0 — unit cost is undefined, shown as “—”, never Infinity" : `UC = ${formatEGP(monthTotal)} ÷ ${formatNumber(x1)}`}
-            result={uc !== null ? formatEGP(uc, 2) : "—"}
+            label={f.traceUnitLabel}
+            formula="UC = C(x) / x"
+            substitution={x1 === 0 ? f.traceUnitZero : `UC = ${formatCurrencyEGP(monthTotal)} ÷ ${formatNumber(x1)}`}
+            result={uc !== null ? formatCurrencyEGP(uc, 2) : "—"}
           />
           {be.defined ? (
             <FormulaTrace
-              formula="Break-even: BEP = F / (price − v)"
-              substitution={`BEP = ${formatEGP(fixed)} ÷ ${formatEGP(contribution, 2)}`}
-              result={`${formatNumber(be.continuous, 2)} enrolments (continuous) → ${formatNumber(be.thresholdCeil)} operational threshold · ${formatEGP(be.revenue)} revenue`}
+              label={f.traceBreakEvenLabel}
+              formula="BEP = F / (price − v)"
+              substitution={`BEP = ${formatCurrencyEGP(fixed)} ÷ ${formatCurrencyEGP(contribution, 2)}`}
+              result={f.traceBreakEvenResult(formatNumber(be.continuous, 2))}
+              note={f.traceBreakEvenNote(formatNumber(be.thresholdCeil), formatCurrencyEGP(be.revenue))}
             />
           ) : (
             <FormulaTrace
-              formula="Break-even: BEP = F / (price − v)"
-              substitution={`Contribution is ${formatEGP(contribution, 2)} — division would give a meaningless result`}
-              result="Undefined — see warning above"
+              label={f.traceBreakEvenLabel}
+              formula="BEP = F / (price − v)"
+              substitution={f.traceBreakEvenUndefinedSub(formatCurrencyEGP(contribution, 2))}
+              result={f.traceBreakEvenUndefined}
             />
           )}
           <FormulaTrace
-            formula="Payback: first month cumulative cash (from −I₀) reaches zero, interpolated"
-            substitution={`I₀ = ${formatEGP(inputs.investment)} · Year-1 monthly profit ${formatEGP(monthProfit)}`}
-            result={payback !== null ? `${formatNumber(payback, 2)} months` : "Not recovered within 36 months"}
+            label={f.tracePaybackLabel}
+            formula="first month cumulative cash (from −I₀) reaches zero, interpolated"
+            substitution={f.tracePaybackSub(formatCurrencyEGP(inputs.investment), formatCurrencyEGP(monthProfit))}
+            result={payback !== null ? f.tracePaybackResult(formatNumber(payback, 2)) : f.tracePaybackNone}
           />
           <FormulaTrace
-            formula="Net ROI (simple, 3-year): (3-yr profit − I₀) / I₀"
-            substitution={`(${formatEGP(years.totalProfit)} − ${formatEGP(inputs.investment)}) ÷ ${formatEGP(inputs.investment)}`}
-            result={Number.isFinite(roi) ? formatPct(roi) : "—"}
-            note={`Gross ratio (3-yr profit ÷ I₀) is ${Number.isFinite(gross) ? formatPct(gross) : "—"} — a different number, never quoted as net ROI.`}
+            label={f.traceRoiLabel}
+            formula="(3-yr profit − I₀) / I₀"
+            substitution={`(${formatCurrencyEGP(years.totalProfit)} − ${formatCurrencyEGP(inputs.investment)}) ÷ ${formatCurrencyEGP(inputs.investment)}`}
+            result={Number.isFinite(roi) ? formatPercent(roi) : "—"}
+            note={f.traceRoiNote(Number.isFinite(gross) ? formatPercent(gross) : "—")}
           />
         </Card>
 
-        <Card title="Monthly model — cost, unit cost & profit by volume" subtitle="The same C(x), UC and profit formulas, evaluated at several volumes">
+        <Card title={f.monthlyTitle} subtitle={f.monthlySubtitle} className="min-w-0">
           <DataTable
-            headers={["Enrolments / mo (x)", "Total cost C(x)", "Unit cost", "Revenue R(x)", "Operating profit"]}
+            headers={[f.enrolmentsHeader, f.totalCostHeader, f.unitCostHeader, f.revenueHeader, f.profitHeader]}
             rows={MODEL_VOLUMES.map((x) => {
               const c = totalCost(fixed, v, x);
               const u = unitCost(fixed, v, x);
               const r = revenue(inputs.price, x);
               const p = operatingProfit(inputs.price, fixed, v, x);
               return [
-                formatNumber(x),
-                formatEGP(c),
-                u !== null ? formatEGP(u, 2) : "—",
-                formatEGP(r),
-                formatEGP(p),
+                <span key="x" className="whitespace-nowrap">{formatNumber(x)}</span>,
+                <span key="c" className="whitespace-nowrap">{formatCurrencyEGP(c)}</span>,
+                u !== null ? <span key="u" className="whitespace-nowrap">{formatCurrencyEGP(u, 2)}</span> : "—",
+                <span key="r" className="whitespace-nowrap">{formatCurrencyEGP(r)}</span>,
+                <span key="p" className="whitespace-nowrap">{formatCurrencyEGP(p)}</span>,
               ];
             })}
-            caption="Unit cost at x = 0 is shown as “—”, never Infinity or a division error. At the break-even threshold the profit crosses zero."
+            caption={f.monthlyCaption}
           />
-          <p className="mt-3 text-[13px] leading-relaxed text-slate-custom">
-            Marginal cost is constant in this linear model: MC = v = {formatEGP(mc, 2)} at every volume. For the
-            nonlinear cost analysis (where marginal cost varies), see the Nonlinear Cost Analysis module.
+          <p className="mt-3 text-supporting leading-relaxed text-muted">
+            {f.monthlyMarginalNote(formatCurrencyEGP(mc, 2))}
           </p>
         </Card>
       </div>
 
       <div className="mb-5 grid gap-5 lg:grid-cols-2">
-        <Card title="Investment separation" subtitle="Two distinct financial scopes — never mixed">
-          <p className="mb-3 text-[14px] font-semibold text-navy">A. Smart Academy educational business — one-off investment I₀</p>
+        <Card title={f.investmentATitle} subtitle={f.investmentASubtitle}>
+          <p className="mb-3 text-body font-semibold text-ink">{f.investmentAHeading}</p>
           <DataTable
-            headers={["Investment item", "Amount"]}
+            headers={[f.investmentItemHeader, f.investmentAmountHeader]}
             rows={[
-              ...INVESTMENT_BREAKDOWN.map((item) => [item.label, formatEGP(item.amount)]),
-              ["Subtotal", formatEGP(INVESTMENT_SUBTOTAL)],
-              [`Contingency — true ${formatPct(INVESTMENT_CONTINGENCY_PCT, 0)} of subtotal`, formatEGP(INVESTMENT_SUBTOTAL * INVESTMENT_CONTINGENCY_PCT)],
-              ["Total business initial investment I₀ (approved baseline)", formatEGP(INVESTMENT_TOTAL)],
+              ...INVESTMENT_BREAKDOWN.map((item, i) => [f.investmentItems[i] ?? item.label, <span key={item.label} className="whitespace-nowrap">{formatCurrencyEGP(item.amount)}</span>]),
+              [f.investmentSubtotal, <span key="sub" className="whitespace-nowrap">{formatCurrencyEGP(INVESTMENT_SUBTOTAL)}</span>],
+              [f.investmentContingency(formatPercent(INVESTMENT_CONTINGENCY_PCT, 0)), <span key="con" className="whitespace-nowrap">{formatCurrencyEGP(INVESTMENT_SUBTOTAL * INVESTMENT_CONTINGENCY_PCT)}</span>],
+              [f.investmentTotalLabel, <span key="tot" className="whitespace-nowrap">{formatCurrencyEGP(INVESTMENT_TOTAL)}</span>],
             ]}
           />
-          <p className="mt-3 text-[13px] leading-relaxed text-slate-custom">
-            Current I₀ input in this scenario: <strong>{formatEGP(inputs.investment)}</strong>
+          <p className="mt-3 text-supporting leading-relaxed text-muted">
+            {f.currentInvestment(formatCurrencyEGP(inputs.investment))}
             {inputs.investment !== INVESTMENT_TOTAL
-              ? ` — differs from the approved baseline total (${formatEGP(INVESTMENT_TOTAL)}). ROI and payback above use the current input.`
-              : " — matches the approved baseline."}{" "}
-            The business launches on an existing hosted LMS (subscription inside fixed cost); no LMS capex is
-            included. <EvidenceBadge kind="assumption" />
+              ? f.investmentDiffers(formatCurrencyEGP(INVESTMENT_TOTAL))
+              : f.investmentMatches}{" "}
+            {f.investmentLmsNote} <EvidenceBadge kind="assumption" />
           </p>
         </Card>
 
-        <Card title="B. Feasibility Study Platform development budget" subtitle="SEPARATE — excluded from every business ROI and payback figure">
+        <Card title={f.investmentBTitle} subtitle={f.investmentBSubtitle}>
           <DataTable
-            headers={["Platform budget item", "Amount"]}
+            headers={[f.investmentPlatformHeader, f.investmentAmountHeader]}
             rows={[
-              ...PLATFORM_BUDGET_BREAKDOWN.map((item) => [item.label, formatEGP(item.amount)]),
-              ["Platform budget total", formatEGP(PLATFORM_BUDGET)],
+              ...PLATFORM_BUDGET_BREAKDOWN.map((item, i) => [f.platformItems[i] ?? item.label, <span key={item.label} className="whitespace-nowrap">{formatCurrencyEGP(item.amount)}</span>]),
+              [f.platformTotal, <span key="tot" className="whitespace-nowrap">{formatCurrencyEGP(PLATFORM_BUDGET)}</span>],
             ]}
           />
           <div className="mt-3">
-            <Callout tone="warning" title="Never include the platform build in the business investment">
-              The EGP 420,000 cost of building this analytical website is a separate budget. Including it in the
-              education business investment would overstate I₀, understate ROI and lengthen payback. If a custom
-              LMS were ever required, it would be a separate capex line — not silently folded into either budget
-              (OD-10).
+            <Callout tone="warning" title={f.platformWarningTitle}>
+              {f.platformWarningBody}
             </Callout>
           </div>
         </Card>
       </div>
 
-      <Card title="Sensitivity analysis — Year-1 operating profit" subtitle="One variable at a time; every other input held at baseline. Price changes re-derive the fee-linked variable cost.">
+      <Card title={f.sensitivityTitle} subtitle={f.sensitivitySubtitle}>
         <div className="grid gap-5 lg:grid-cols-2">
-          <div>
+          <div className="min-w-0">
             <DataTable
-              headers={["Variable", "−10%", "Baseline", "+10%"]}
-              rows={SENSITIVITY_VARS.map(({ key, label }) => {
-                const down = sensitivity(inputs, key, -0.1);
-                const up = sensitivity(inputs, key, 0.1);
+              headers={[f.sensitivityVariable, f.sensitivityDown, f.sensitivityBaseline, f.sensitivityUp]}
+              rows={f.sensitivityVars.map(({ key, label }) => {
+                const k = key as SensitivityVariable;
+                const down = sensitivity(inputs, k, -0.1);
+                const up = sensitivity(inputs, k, 0.1);
                 const base = years.years[0]?.profit ?? 0;
+                const cell = (np: number, d: number) => (
+                  <span key={`${np}`} className="block">
+                    <span className="block whitespace-nowrap">{formatCurrencyEGP(np)}</span>
+                    <span className="block whitespace-nowrap text-caption text-muted">
+                      ({d >= 0 ? "+" : ""}{formatCurrencyEGP(d)})
+                    </span>
+                  </span>
+                );
                 return [
                   label,
-                  `${formatEGP(down.newYear1Profit)} (${down.deltaProfit >= 0 ? "+" : ""}${formatEGP(down.deltaProfit)})`,
-                  formatEGP(base),
-                  `${formatEGP(up.newYear1Profit)} (${up.deltaProfit >= 0 ? "+" : ""}${formatEGP(up.deltaProfit)})`,
+                  cell(down.newYear1Profit, down.deltaProfit),
+                  <span key="base" className="whitespace-nowrap">{formatCurrencyEGP(base)}</span>,
+                  cell(up.newYear1Profit, up.deltaProfit),
                 ];
               })}
-              caption={`Price is the most sensitive input at these assumptions: +10% price moves Year-1 profit by ${formatEGP(sensitivity(inputs, "price", 0.1).deltaProfit)}; volume +10% by ${formatEGP(sensitivity(inputs, "volume", 0.1).deltaProfit)}; fixed cost +10% by ${formatEGP(sensitivity(inputs, "fixed", 0.1).deltaProfit)}; variable cost +10% by ${formatEGP(sensitivity(inputs, "variable", 0.1).deltaProfit)}; fee rate +10% by ${formatEGP(sensitivity(inputs, "fee", 0.1).deltaProfit)}.`}
+              caption={f.sensitivityCaption(
+                formatCurrencyEGP(sensitivity(inputs, "price", 0.1).deltaProfit),
+                formatCurrencyEGP(sensitivity(inputs, "volume", 0.1).deltaProfit),
+                formatCurrencyEGP(sensitivity(inputs, "fixed", 0.1).deltaProfit),
+                formatCurrencyEGP(sensitivity(inputs, "variable", 0.1).deltaProfit),
+                formatCurrencyEGP(sensitivity(inputs, "fee", 0.1).deltaProfit),
+              )}
             />
           </div>
-          <div>
-            <p className="mb-2 text-[13px] font-semibold text-navy">Effect of a +10% move on Year-1 operating profit</p>
+          <div className="min-w-0">
+            <p className="mb-2 text-supporting font-semibold text-ink">{f.sensitivityChartTitle}</p>
             <SensitivityChart
-              items={SENSITIVITY_VARS.map(({ key, label }) => ({
-                label: `${label} +10%`,
-                delta: sensitivity(inputs, key, 0.1).deltaProfit,
+              items={f.sensitivityVars.map(({ key, label }) => ({
+                label: t.business.charts.sensitivityLabel(label),
+                delta: sensitivity(inputs, key as SensitivityVariable, 0.1).deltaProfit,
               }))}
             />
           </div>

@@ -5,8 +5,13 @@
  * Renders a frozen snapshot built by `buildReportSnapshot` — every value
  * comes from the live study state through the engines. "Export PDF" is
  * the browser print-to-PDF flow (print stylesheet in globals.css).
- * The DRAFT watermark shows until all five validation gates are passed
- * or accepted by the owner; gate controls live on this page.
+ *
+ * The DRAFT indication is a clean banner in the cover section (and in
+ * the print-only running header), never a diagonal overlay — the old
+ * clipped rotated watermark is gone. The report renders in the selected
+ * language (Arabic RTL / English LTR) and prints in it too: the
+ * language selector below switches the app locale for the report view.
+ * A table of contents anchors the fourteen sections.
  */
 import { useMemo } from "react";
 import {
@@ -16,45 +21,19 @@ import {
   Card,
   DataTable,
   EvidenceBadge,
+  Formula,
   FormulaTrace,
   Kpi,
+  Ltr,
   PageHeader,
   Select,
 } from "@/components/ui";
 import { useStudy } from "@/lib/store";
+import { useLocale } from "@/lib/i18n";
 import { buildReportSnapshot } from "@/lib/report";
 import type { ReportSnapshot } from "@/lib/report";
-import { formatEGP, formatNumber, formatPct } from "@/lib/types";
 import type { ReactNode } from "react";
 import type { ValidationGate } from "@/lib/types";
-
-const GATE_OPTIONS = [
-  { value: "pending", label: "Pending" },
-  { value: "passed", label: "Passed" },
-  { value: "accepted", label: "Accepted by owner" },
-];
-
-function fmtDate(iso: string): ReactNode {
-  const d = new Date(iso);
-  const text = Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleString("en-GB", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-  // Timestamps legitimately differ between the server render and client
-  // hydration; suppressHydrationWarning is React's designed escape hatch
-  // for exactly this case.
-  return <span suppressHydrationWarning>{text}</span>;
-}
-
-function paybackText(months: number | null): string {
-  if (months === null) return "Not recovered within 36 months";
-  return `${formatNumber(months, 2)} months`;
-}
 
 /** Left-aligned text table for assumption / source registers. */
 function TextTable({ headers, rows }: { headers: string[]; rows: React.ReactNode[][] }) {
@@ -62,17 +41,17 @@ function TextTable({ headers, rows }: { headers: string[]; rows: React.ReactNode
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-[13px]">
         <thead>
-          <tr className="border-b border-line text-left">
+          <tr className="border-b border-border text-start">
             {headers.map((h, i) => (
-              <th key={i} scope="col" className="px-3 py-2 pl-0 font-semibold text-navy-700">{h}</th>
+              <th key={i} scope="col" className="px-3 py-2 ps-0 font-semibold text-ink-soft">{h}</th>
             ))}
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i} className="border-b border-navy-100 align-top last:border-0">
+            <tr key={i} className="border-b border-border align-top last:border-0">
               {r.map((c, j) => (
-                <td key={j} className={`px-3 py-2 pl-0 ${j === 0 ? "font-medium text-navy" : "text-navy-700"}`}>
+                <td key={j} className={`px-3 py-2 ps-0 ${j === 0 ? "whitespace-nowrap font-medium text-ink" : "text-ink-soft"}`}>
                   {c}
                 </td>
               ))}
@@ -84,29 +63,41 @@ function TextTable({ headers, rows }: { headers: string[]; rows: React.ReactNode
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
-    <section className="print-page mb-5 rounded-lg border border-line bg-white shadow-[0_1px_2px_rgba(15,42,68,0.06)]">
-      <h2 className="border-b border-line px-5 py-3.5 text-[16px] font-bold text-navy">{title}</h2>
-      <div className="px-5 py-4 text-[14px] leading-relaxed text-navy-700">{children}</div>
+    <section id={id} className="print-page mb-5 scroll-mt-20 rounded-lg border border-border bg-surface">
+      <h2 className="border-b border-border px-5 py-3.5 text-section text-ink">{title}</h2>
+      <div className="px-5 py-4 text-[14px] leading-relaxed text-ink-soft">{children}</div>
     </section>
   );
 }
 
 export default function ReportPage() {
   const { study, setStudy, exportJSON } = useStudy();
-  const snapshot: ReportSnapshot = useMemo(() => buildReportSnapshot(study), [study]);
+  const { t, locale, setLocale, formatNumber, formatCurrencyEGP, formatPercent, formatDate } = useLocale();
+  const tr = t.riskReport.report;
+  const trisk = t.riskReport.risk;
+  const snapshot: ReportSnapshot = useMemo(
+    () =>
+      buildReportSnapshot(study, {
+        locale,
+        formatCurrencyEGP,
+        formatNumber,
+        formatPercent,
+      }),
+    [study, locale, formatCurrencyEGP, formatNumber, formatPercent],
+  );
   const fin = snapshot.financial;
   const sched = snapshot.schedule;
   const loc = snapshot.location;
   const nonlin = snapshot.nonlinear;
   const inputs = snapshot.scenario.inputs;
   const fixedSplit = [
-    ["Staff salaries", inputs.fixedStaff],
-    ["Hosting + LMS licences", inputs.hosting],
-    ["Marketing", inputs.marketing],
-    ["Administrative", inputs.admin],
-    ["Other fixed", inputs.otherFixed],
+    [tr.fixedStaff, inputs.fixedStaff],
+    [tr.fixedHosting, inputs.hosting],
+    [tr.fixedMarketing, inputs.marketing],
+    [tr.fixedAdmin, inputs.admin],
+    [tr.fixedOther, inputs.otherFixed],
   ] as const;
 
   const setGate = (id: string, status: ValidationGate["status"]): void => {
@@ -118,362 +109,426 @@ export default function ReportPage() {
 
   const be = fin.breakEven;
 
+  /**
+   * Formulas keep Western digits and the Latin currency code EGP so
+   * the bidi algorithm renders the term order correctly inside the
+   * LTR <Formula> isolate: Arabic currency units ("ج.م.") and Eastern
+   * Arabic numerals there shuffle the terms and operators (verified
+   * by measurement — e.g. "180 + 44 + 3% × 1,200" rendered with the
+   * "1,200 × 3%" term displaced). Egyptian financial documents
+   * conventionally keep Western digits in formulas. Everywhere else
+   * on the page the locale formatters apply.
+   */
+  const fmtNumLatn = (v: number, d = 0): string =>
+    new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: d,
+      maximumFractionDigits: d,
+    }).format(v);
+  const fmtEgpLatn = (v: number, d = 0): string => `EGP ${fmtNumLatn(v, d)}`;
+  const fmtPctLatn = (v: number, d = 1): string => `${fmtNumLatn(v * 100, d)}%`;
+
+  const paybackText = (months: number | null): string =>
+    months === null ? tr.paybackNotRecovered : tr.paybackMonths(formatNumber(months, 2));
+
+  const gateName = (g: ValidationGate): { name: string; description: string } =>
+    (tr.gateNames as Record<string, { name: string; description: string }>)[g.id] ?? {
+      name: g.name,
+      description: g.description,
+    };
+
+  const gateStatusLabel = (status: ValidationGate["status"]): string =>
+    status === "pending" ? tr.gatePending : status === "passed" ? tr.gatePassed : tr.gateAccepted;
+
+  const bandLabel = (band: string): string =>
+    band === "High" ? trisk.bandHigh : band === "Medium" ? trisk.bandMedium : trisk.bandLow;
+
+  const confidenceLabel = (c: "Low" | "Medium" | "High"): string =>
+    c === "High" ? trisk.bandHigh : c === "Medium" ? trisk.bandMedium : trisk.bandLow;
+
+  /** Source-register confidence includes the "Medium-High" and
+   *  "Low-Medium" grades used by the market sources (S1–S8). */
+  const sourceConfidenceLabel = (c: string): string =>
+    c === "High"
+      ? trisk.bandHigh
+      : c === "Medium"
+        ? trisk.bandMedium
+        : c === "Low"
+          ? trisk.bandLow
+          : c === "Medium-High"
+            ? tr.confidenceMediumHigh
+            : tr.confidenceLowMedium;
+
+  const sectionIds = [
+    "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+    "app-a", "app-b", "app-c",
+  ];
+
   return (
     <>
-      <PageHeader
-        eyebrow="Module 9 · Final Feasibility Report"
-        title="Final Feasibility Report"
-        description="A frozen snapshot of the current study. Figures are computed from the live assumption store at the moment this page renders — export the PDF to freeze them in a document."
-        actions={
-          <>
-            <Button variant="secondary" onClick={exportJSON}>Export study (JSON)</Button>
-            <Button onClick={() => window.print()}>Export PDF (print)</Button>
-          </>
-        }
-      />
+      {/* Screen header — hidden in print; the print-only running header
+          (below) and the cover band are the document's printed heading. */}
+      <div className="no-print">
+        <PageHeader
+          eyebrow={tr.eyebrow}
+          title={tr.title}
+          description={tr.description}
+          actions={
+            <>
+              <Button variant="secondary" onClick={exportJSON}>{tr.exportJson}</Button>
+              <Button onClick={() => window.print()}>{tr.exportPdf}</Button>
+            </>
+          }
+        />
+      </div>
+
+      {/* Report language — screen only. Switches the app locale, so the
+          report and its printed PDF follow the language chosen here. */}
+      <Card title={tr.languageTitle} subtitle={tr.languageHint} className="no-print mb-5">
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label={tr.languageTitle}>
+          <Button
+            variant={locale === "ar" ? "primary" : "secondary"}
+            onClick={() => setLocale("ar")}
+          >
+            {tr.languageArabic}
+          </Button>
+          <Button
+            variant={locale === "en" ? "primary" : "secondary"}
+            onClick={() => setLocale("en")}
+          >
+            {tr.languageEnglish}
+          </Button>
+        </div>
+        <p className="mt-3 text-[13px] leading-relaxed text-muted">{tr.languageNote}</p>
+      </Card>
 
       {/* Gate controls — screen only */}
       <Card
-        title="Validation gates — control the DRAFT watermark"
-        subtitle="The watermark clears only when all five gates are passed or explicitly accepted by the owner. Accepting a gate is an owner decision, recorded here."
+        title={tr.gatesTitle}
+        subtitle={tr.gatesSubtitle}
         className="no-print mb-5"
       >
         <div className="grid gap-3 md:grid-cols-2">
-          {study.gates.map((g) => (
-            <div key={g.id} className="flex items-start justify-between gap-3 rounded-md border border-line px-3 py-2.5">
-              <div>
-                <p className="text-[13px] font-semibold text-navy">{g.id} — {g.name}</p>
-                <p className="mt-0.5 text-[12px] leading-snug text-slate-custom">{g.description}</p>
+          {study.gates.map((g) => {
+            const names = gateName(g);
+            return (
+              <div key={g.id} className="flex items-start justify-between gap-3 rounded-md border border-border px-3 py-2.5">
+                <div>
+                  <p className="text-[13px] font-semibold text-ink">
+                    <Ltr>{g.id}</Ltr> — {names.name}
+                  </p>
+                  <p className="mt-0.5 text-[12px] leading-snug text-muted">{names.description}</p>
+                </div>
+                <Select
+                  value={g.status}
+                  onChange={(v) => setGate(g.id, v as ValidationGate["status"])}
+                  options={[
+                    { value: "pending", label: tr.gatePending },
+                    { value: "passed", label: tr.gatePassed },
+                    { value: "accepted", label: tr.gateAccepted },
+                  ]}
+                  ariaLabel={tr.gateStatusAria(g.id, names.name)}
+                />
               </div>
-              <Select
-                value={g.status}
-                onChange={(v) => setGate(g.id, v as ValidationGate["status"])}
-                options={GATE_OPTIONS}
-                ariaLabel={`Status of validation gate ${g.id} ${g.name}`}
-              />
-            </div>
-          ))}
+            );
+          })}
         </div>
         {snapshot.draft ? (
           <div className="mt-4">
-            <Callout tone="warning" title={`DRAFT — ${snapshot.gatesTotal - snapshot.gatesPassed} of ${snapshot.gatesTotal} validation gates still pending.`}>
-              The report below carries the DRAFT — ASSUMPTIONS UNVALIDATED watermark. It clears only when every gate is passed or accepted.
+            <Callout
+              tone="warning"
+              title={tr.draftCalloutTitle(snapshot.gatesTotal - snapshot.gatesPassed, snapshot.gatesTotal)}
+            >
+              {tr.draftCalloutBody}
             </Callout>
           </div>
         ) : (
           <div className="mt-4">
-            <Callout tone="success" title="Validation gates complete — the DRAFT watermark is cleared.">
-              All five gates are passed or accepted by the owner. This does not prove commercial success: the recommendation remains conditional on the assumptions listed in the appendix.
+            <Callout tone="success" title={tr.completeCalloutTitle}>
+              {tr.completeCalloutBody}
             </Callout>
           </div>
         )}
       </Card>
 
+      {/* Table of contents — screen only */}
+      <Card title={tr.tocTitle} subtitle={tr.tocHint} className="no-print mb-5">
+        <ol className="grid gap-x-6 gap-y-1.5 md:grid-cols-2">
+          {tr.tocSections.map((name, i) => (
+            <li key={sectionIds[i]} className="text-[13px]">
+              <a href={`#${sectionIds[i]}`} className="text-primary hover:underline">
+                <span className="tnum font-semibold">{formatNumber(i + 1)}.</span> {name}
+              </a>
+            </li>
+          ))}
+        </ol>
+      </Card>
+
       {/* Print-only running header */}
-      <div className="print-only mb-4 border-b-2 border-navy pb-2">
-        <p className="text-[13px] font-bold text-navy">SMART ACADEMY — FEASIBILITY STUDY REPORT · Blueprint v1.1</p>
-        <p className="text-[12px] text-slate-custom">
-          Snapshot: {snapshot.scenario.name} scenario · Generated {fmtDate(snapshot.generatedAt)} · Figures frozen at export
+      <div className="print-only mb-4 border-b-2 border-primary pb-2">
+        <p className="text-[13px] font-bold text-ink">{tr.printHeaderTitle}</p>
+        <p className="text-[12px] text-muted">
+          {tr.printHeaderSub(snapshot.scenario.name, formatDate(snapshot.generatedAt))}
+          {snapshot.draft ? ` · ${tr.draftBannerTitle}` : ""}
         </p>
       </div>
 
       {/* ======================= REPORT BODY ======================= */}
-      <div className="relative">
-        {snapshot.draft && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-10 flex select-none items-start justify-center overflow-hidden"
-          >
-            <span className="mt-[420px] -rotate-[24deg] whitespace-nowrap text-[44px] font-bold text-accent opacity-[0.07]">
-              DRAFT — ASSUMPTIONS UNVALIDATED
-            </span>
-          </div>
-        )}
-
+      <div>
         {/* Cover / verdict */}
-        <section className="print-page mb-5 rounded-lg border border-line bg-white shadow-[0_1px_2px_rgba(15,42,68,0.06)]">
-          <div className="border-b border-line bg-navy px-5 py-5 text-white">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-teal-200">Smart Academy — Interactive Feasibility Study Platform</p>
-            <h1 className="mt-1 text-[24px] font-bold leading-tight">Feasibility Study Report</h1>
+        <section id="cover" className="print-page mb-5 rounded-lg border border-border bg-surface">
+          <div className="border-b border-border bg-primary px-5 py-5 text-white">
+            <p className="text-[11px] font-semibold uppercase text-white/80 ltr:tracking-[0.16em]">{tr.printHeaderTitle}</p>
+            <h1 className="mt-1 text-[24px] font-bold leading-tight">{tr.title}</h1>
             <p className="mt-1 text-[13px] text-white/70">
-              Snapshot: {snapshot.scenario.name} scenario · Generated {fmtDate(snapshot.generatedAt)} ·
-              Study last updated {fmtDate(snapshot.studyUpdatedAt)} · Figures frozen at export
+              {tr.coverMeta(snapshot.scenario.name, formatDate(snapshot.generatedAt), formatDate(snapshot.studyUpdatedAt))}
             </p>
           </div>
           <div className="px-5 py-4">
             {snapshot.draft ? (
-              <div className="rounded-md border-2 border-accent bg-accent-100 px-4 py-3">
-                <p className="text-[15px] font-bold text-accent">DRAFT — ASSUMPTIONS UNVALIDATED</p>
-                <p className="mt-1 text-[13px] leading-relaxed text-navy">
-                  This report is a draft. {snapshot.gatesTotal - snapshot.gatesPassed} of {snapshot.gatesTotal} validation
-                  gates are still pending; no investment decision should be taken until they pass or are explicitly
-                  accepted by the owner. The recommendation below is conditional, not proven commercial success.
+              <div className="rounded-md border-2 border-danger-border bg-danger-bg px-4 py-3">
+                <p className="text-[15px] font-bold text-danger">{tr.draftBannerTitle}</p>
+                <p className="mt-1 text-[13px] leading-relaxed text-ink">
+                  {tr.draftBannerBody(snapshot.gatesTotal - snapshot.gatesPassed, snapshot.gatesTotal)}
                 </p>
               </div>
             ) : (
-              <Callout tone="success" title="Validation gates complete — DRAFT watermark cleared.">
-                All five gates passed or were accepted by the owner. The recommendation remains conditional on the
-                assumptions in the appendix.
+              <Callout tone="success" title={tr.gatesCompleteBannerTitle}>
+                {tr.gatesCompleteBannerBody}
               </Callout>
             )}
             <div className="mt-4 flex flex-wrap items-center gap-2">
-              <Badge tone="navy">Recommendation: {snapshot.verdict}</Badge>
+              <Badge tone="navy">{tr.recommendationBadge(tr.verdict)}</Badge>
               <Badge tone={snapshot.risks.highRisksComplete ? "green" : "accent"}>
-                Risk gate: {snapshot.risks.highRisksComplete ? "all high risks owned + mitigated" : "high risks incomplete"}
+                {snapshot.risks.highRisksComplete ? tr.riskGateBadgePassed : tr.riskGateBadgeBlocked}
               </Badge>
               <EvidenceBadge kind="assumption" />
             </div>
-            <p className="mt-4 text-[14px] leading-relaxed text-navy-700">
-              On the {snapshot.scenario.name} assumptions the business breaks even at{" "}
-              <strong className="text-navy">
-                {be.defined ? `${be.thresholdCeil} paid enrolments per month` : "no break-even volume (see § Financial model)"}
-              </strong>
-              , recovers the {formatEGP(inputs.investment)} business investment in{" "}
-              <strong className="text-navy">{paybackText(fin.paybackMonths)}</strong>, and earns{" "}
-              <strong className="text-navy">{formatEGP(fin.year1Profit)}</strong> operating profit in Year 1
-              (pre-tax, pre-depreciation). The business case stands or falls on enrolment — which is precisely what
-              the demand experiment (Gate G-4) exists to test.
+            <p className="mt-4 text-[15px] leading-relaxed text-ink">
+              {tr.coverLead(
+                snapshot.scenario.name,
+                be.defined
+                  ? tr.coverBeDefined(formatNumber(be.thresholdCeil ?? 0))
+                  : tr.coverBeUndefined,
+                formatCurrencyEGP(inputs.investment),
+                paybackText(fin.paybackMonths),
+                formatCurrencyEGP(fin.year1Profit),
+              )}
             </p>
             <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Kpi label="Business investment I₀" value={formatEGP(inputs.investment)} sub="Platform budget kept separate" />
-              <Kpi label="Break-even (operational)" value={be.defined ? `${be.thresholdCeil} / mo` : "—"} tone="teal" sub={be.defined ? `Continuous ${formatNumber(be.continuous ?? 0, 2)}` : be.reason ?? ""} />
-              <Kpi label="Payback period" value={fin.paybackMonths !== null ? `${formatNumber(fin.paybackMonths, 1)} mo` : "—"} tone="teal" sub="Formula-driven, monthly cash flow" />
-              <Kpi label="Year-1 operating profit" value={formatEGP(fin.year1Profit)} tone={fin.year1Profit >= 0 ? "green" : "accent"} sub={`${snapshot.scenario.name} scenario`} />
+              <Kpi label={tr.kpiInvestment} value={formatCurrencyEGP(inputs.investment)} sub={tr.kpiInvestmentSub} />
+              <Kpi label={tr.kpiBreakEven} value={be.defined ? tr.perMonthShort(formatNumber(be.thresholdCeil ?? 0)) : "—"} tone="teal" sub={be.defined ? tr.kpiBreakEvenSub(formatNumber(be.continuous ?? 0, 2)) : (be.reason ?? "")} />
+              <Kpi label={tr.kpiPayback} value={fin.paybackMonths !== null ? tr.monthsShort(formatNumber(fin.paybackMonths, 1)) : "—"} tone="teal" sub={tr.kpiPaybackSub} />
+              <Kpi label={tr.kpiYear1Profit} value={formatCurrencyEGP(fin.year1Profit)} tone={fin.year1Profit >= 0 ? "green" : "accent"} sub={tr.kpiYear1ProfitSub(snapshot.scenario.name)} />
             </div>
           </div>
         </section>
 
         {/* Executive summary */}
-        <Section title="1 · Executive summary">
-          <p>
-            Smart Academy is a proposed Egyptian online-education business. This report evaluates whether launching
-            and operating it is financially, commercially, technically and operationally viable, using the live
-            assumption store of the Feasibility Study Platform. Every figure in this report was computed from the
-            assumptions listed in the appendix — change an assumption and the report changes with it.
-          </p>
+        <Section id="s1" title={tr.section1Title}>
+          <p>{tr.section1Body}</p>
           <div className="mt-4">
             <DataTable
-              headers={["Finding", "Result"]}
+              headers={[tr.colFinding, tr.colResult]}
               rows={[
-                ["Market", "Large and growing; estimates range USD 309m–1,182m by definition — the range is shown, never a single picked number"],
-                ["Technical", "Feasible; commodity stack; calculation correctness is the risk"],
-                ["Operational", "Feasible at a small core team with contracted instructors"],
-                ["Financial", be.defined ? `Break-even ${be.thresholdCeil} paid enrolments/mo; Year-1 operating profit ${formatEGP(fin.year1Profit)} (${snapshot.scenario.name})` : "No break-even volume — contribution is not positive"],
-                ["Schedule", sched.valid ? `Build ${sched.duration} working days; ${sched.pert ? `${formatPct(sched.pert.probability, 1)} chance within 75 days` : "PERT unavailable"}` : "Schedule invalid — see § Schedule"],
-                ["Risks", `${snapshot.risks.byBand.High} High, ${snapshot.risks.byBand.Medium} Medium, ${snapshot.risks.byBand.Low} Low — ${snapshot.risks.highRisksComplete ? "all high risks owned and mitigated" : "high-risk gate NOT passed"}`],
+                [tr.findingMarket, tr.findingMarketValue],
+                [tr.findingTechnical, tr.findingTechnicalValue],
+                [tr.findingOperational, tr.findingOperationalValue],
+                [tr.findingFinancial, be.defined
+                  ? tr.findingFinancialValue(formatNumber(be.thresholdCeil ?? 0), formatCurrencyEGP(fin.year1Profit), snapshot.scenario.name)
+                  : tr.findingFinancialValueNone],
+                [tr.findingSchedule, sched.valid
+                  ? (sched.pert
+                    ? tr.findingScheduleValue(formatNumber(sched.duration ?? 0), formatPercent(sched.pert.probability, 1))
+                    : tr.findingSchedulePertNone)
+                  : tr.findingScheduleValueNone],
+                [tr.findingRisks, tr.findingRisksValue(snapshot.risks.byBand.High ?? 0, snapshot.risks.byBand.Medium ?? 0, snapshot.risks.byBand.Low ?? 0, snapshot.risks.highRisksComplete)],
               ]}
             />
           </div>
         </Section>
 
         {/* Business concept */}
-        <Section title="2 · Business concept">
-          <p>
-            Smart Academy proposes online educational courses for the Egyptian market, with an optional blended
-            physical centre (evaluated separately in § Location — the online-only business never inherits the
-            optional centre&apos;s costs). Revenue is course fees per paid enrolment; costs are instructor shares,
-            support and materials, a payment-processing fee linked to price, and fixed monthly operating costs.
-            The business launches on an existing hosted LMS — the subscription sits inside fixed cost, so no LMS
-            capital expenditure is included. If a custom LMS were required, it would be a separate capital line,
-            not silently folded into the platform budget.
-          </p>
-          <p className="mt-3">
-            The feasibility platform itself — this application — is a separate product with its own budget of{" "}
-            {formatEGP(snapshot.investment.platformBudget.total)}. Its cost is excluded from every business ROI and
-            payback figure in this report.
-          </p>
+        <Section id="s2" title={tr.section2Title}>
+          <p>{tr.section2Body}</p>
+          <p className="mt-3">{tr.section2Body2(formatCurrencyEGP(snapshot.investment.platformBudget.total))}</p>
         </Section>
 
         {/* Market findings */}
-        <Section title="3 · Market findings">
-          <p>
-            Market size estimates differ by definition (online education only, broader EdTech, smart learning), so
-            the report shows the range across sources S5–S7: <strong className="text-navy">USD 309m–1,182m</strong>.
-            Demand is modelled bottom-up: addressable target population → reachable share → conversion rate →
-            expected paid enrolments. The Year-1 assumption of {formatNumber(fin.enrolmentsYear1)} paid enrolments
-            per month is an <strong className="text-navy">illustrative assumption</strong> (A-04, confidence Low),
-            not a derived result — it is validated only by the demand experiment (Gate G-4). No competitor revenue,
-            prices or enrolment statistics are fabricated anywhere in this study; the source register is in § Sources.
-          </p>
-          <p className="mt-3 text-[13px] text-slate-custom">
-            Sourced facts: 28.9m pre-university students 2024/25 (CAPMAS, S1); 74.6% internet users in 2024
-            (World Bank, S3); 113.19m mobile lines and 84.24m active mobile internet users (CAPMAS, S4).
-          </p>
+        <Section id="s3" title={tr.section3Title}>
+          <p>{tr.section3Body(formatNumber(fin.enrolmentsYear1))}</p>
+          <p className="mt-3 text-[13px] text-muted">{tr.section3Facts}</p>
         </Section>
 
         {/* Technical & operational */}
-        <Section title="4 · Technical & operational analysis">
-          <p>
-            The technical stack is commodity (hosted LMS, recording studio, standard hosting) and feasible. The
-            operating model is a small core team plus contracted instructors; personnel cost is the staff-salaries
-            line inside fixed cost. Course production, instructor onboarding, student onboarding, support escalation
-            and payment administration / refunds are specified as workflows with a responsible role and a failure
-            point each in the Technical &amp; Ops module.
-          </p>
+        <Section id="s4" title={tr.section4Title}>
+          <p>{tr.section4Body}</p>
           <div className="mt-4">
             <DataTable
-              headers={["Fixed-cost component", "EGP / month"]}
+              headers={[tr.colFixedComponent, tr.colEgpPerMonth]}
               rows={[
-                ...fixedSplit.map(([label, amount]) => [label, formatEGP(amount)] as React.ReactNode[]),
-                ["Total fixed cost F", formatEGP(fin.fixedCost)],
+                ...fixedSplit.map(([label, amount]) => [label, formatCurrencyEGP(amount)] as React.ReactNode[]),
+                [tr.fixedTotal, formatCurrencyEGP(fin.fixedCost)],
               ]}
-              caption="Fixed-cost split — an illustrative split of the approved monthly total (A-03)."
+              caption={tr.fixedCaption}
             />
           </div>
         </Section>
 
         {/* Financial model */}
-        <Section title="5 · Financial model">
+        <Section id="s5" title={tr.section5Title}>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Kpi label="Course price" value={formatEGP(fin.price)} sub="per paid enrolment" />
-            <Kpi label="Variable cost / enrolment" value={formatEGP(fin.variableCost, 2)} tone="teal" sub={`incl. fee ${formatEGP(fin.paymentFee, 2)}`} />
-            <Kpi label="Contribution / enrolment" value={formatEGP(fin.contribution, 2)} tone="teal" sub={`Margin ${formatPct(fin.contributionMarginPct)}`} />
-            <Kpi label="Monthly profit (Year-1 vol.)" value={formatEGP(fin.monthlyProfit)} tone={fin.monthlyProfit >= 0 ? "green" : "accent"} sub={`at ${formatNumber(fin.enrolmentsYear1)} enrolments/mo`} />
+            <Kpi label={tr.kpiPrice} value={formatCurrencyEGP(fin.price)} sub={tr.kpiPriceSub} />
+            <Kpi label={tr.kpiVariableCost} value={formatCurrencyEGP(fin.variableCost, 2)} tone="teal" sub={tr.kpiVariableCostSub(formatCurrencyEGP(fin.paymentFee, 2))} />
+            <Kpi label={tr.kpiContribution} value={formatCurrencyEGP(fin.contribution, 2)} tone="teal" sub={tr.kpiContributionSub(formatPercent(fin.contributionMarginPct))} />
+            <Kpi label={tr.kpiMonthlyProfit} value={formatCurrencyEGP(fin.monthlyProfit)} tone={fin.monthlyProfit >= 0 ? "green" : "accent"} sub={tr.kpiMonthlyProfitSub(formatNumber(fin.enrolmentsYear1))} />
           </div>
           <FormulaTrace
-            formula="Variable cost per enrolment: v = instructor share + support + fee % × price"
-            substitution={`${formatEGP(inputs.instructorShare)} + ${formatEGP(inputs.supportCost)} + ${formatPct(inputs.paymentFeePct, 1)} × ${formatEGP(inputs.price)}`}
-            result={`${formatEGP(fin.variableCost, 2)} per enrolment (fee follows price dynamically)`}
+            formula={tr.formulaVariableCost}
+            substitution={tr.formulaVariableCostSub(
+              fmtEgpLatn(inputs.instructorShare),
+              fmtEgpLatn(inputs.supportCost),
+              fmtPctLatn(inputs.paymentFeePct, 1),
+              fmtEgpLatn(inputs.price),
+            )}
+            result={tr.formulaVariableCostResult(fmtEgpLatn(fin.variableCost, 2))}
           />
           <FormulaTrace
-            formula="Break-even: BEP = F / (price − v)"
+            formula={tr.formulaBreakEven}
             substitution={be.defined
-              ? `${formatEGP(fin.fixedCost)} / (${formatEGP(fin.price)} − ${formatEGP(fin.variableCost, 2)}) = ${formatNumber(be.continuous ?? 0, 2)}`
-              : "Contribution is not positive — no break-even volume exists."}
+              ? tr.formulaBreakEvenSub(
+                fmtEgpLatn(fin.fixedCost),
+                fmtEgpLatn(fin.price),
+                fmtEgpLatn(fin.variableCost, 2),
+                fmtNumLatn(be.continuous ?? 0, 2),
+              )
+              : tr.formulaBreakEvenSubNone}
             result={be.defined
-              ? `${be.thresholdCeil} paid enrolments/month (operational threshold); break-even revenue ${formatEGP(be.revenue ?? 0)}`
-              : (be.reason ?? "Undefined")}
+              ? tr.formulaBreakEvenResult(fmtNumLatn(be.thresholdCeil ?? 0), fmtEgpLatn(be.revenue ?? 0))
+              : tr.formulaBreakEvenResultNone}
           />
           <FormulaTrace
-            formula="Simple net ROI (3-year): (3-yr operating profit − I₀) / I₀"
-            substitution={`(${formatEGP(fin.totalProfit3yr)} − ${formatEGP(inputs.investment)}) / ${formatEGP(inputs.investment)}`}
-            result={`${formatPct(fin.netROI3yr)} net ROI · gross ratio ${formatPct(fin.grossRatio3yr)} (shown separately, never quoted as ROI)`}
-            note="Operating profit is pre-tax, pre-depreciation — it is never labelled “net profit”."
+            formula={tr.formulaRoi}
+            substitution={tr.formulaRoiSub(fmtEgpLatn(fin.totalProfit3yr), fmtEgpLatn(inputs.investment))}
+            result={tr.formulaRoiResult(fmtPctLatn(fin.netROI3yr), fmtPctLatn(fin.grossRatio3yr))}
+            note={tr.formulaRoiNote}
           />
           <div className="mt-4">
             <DataTable
-              headers={["Year", "Enrolments / mo", "Revenue", "Total cost", "Operating profit", "Cumulative profit"]}
+              headers={[tr.colYear, tr.colEnrolmentsPerMonth, tr.colRevenue, tr.colTotalCost, tr.colOperatingProfit, tr.colCumulativeProfit]}
               rows={[
-                ["Year 1", formatNumber(fin.enrolmentsYear1), formatEGP(fin.year1Revenue), formatEGP(fin.year1Revenue - fin.year1Profit), formatEGP(fin.year1Profit), formatEGP(fin.year1Profit)],
-                ["Year 2", formatNumber(inputs.enrolmentsByYear[1] ?? 0), "—", "—", formatEGP(fin.year2Profit), formatEGP(fin.year1Profit + fin.year2Profit)],
-                ["Year 3", formatNumber(inputs.enrolmentsByYear[2] ?? 0), "—", "—", formatEGP(fin.year3Profit), formatEGP(fin.totalProfit3yr)],
-                ["3-year total", "—", formatEGP(fin.totalRevenue3yr), formatEGP(fin.totalRevenue3yr - fin.totalProfit3yr), formatEGP(fin.totalProfit3yr), formatEGP(fin.totalProfit3yr)],
+                [tr.rowYear1, formatNumber(fin.enrolmentsYear1), formatCurrencyEGP(fin.year1Revenue), formatCurrencyEGP(fin.year1Revenue - fin.year1Profit), formatCurrencyEGP(fin.year1Profit), formatCurrencyEGP(fin.year1Profit)],
+                [tr.rowYear2, formatNumber(inputs.enrolmentsByYear[1] ?? 0), formatCurrencyEGP(fin.year2Revenue), formatCurrencyEGP(fin.year2Revenue - fin.year2Profit), formatCurrencyEGP(fin.year2Profit), formatCurrencyEGP(fin.year1Profit + fin.year2Profit)],
+                [tr.rowYear3, formatNumber(inputs.enrolmentsByYear[2] ?? 0), formatCurrencyEGP(fin.year3Revenue), formatCurrencyEGP(fin.year3Revenue - fin.year3Profit), formatCurrencyEGP(fin.year3Profit), formatCurrencyEGP(fin.totalProfit3yr)],
+                [tr.row3YearTotal, "—", formatCurrencyEGP(fin.totalRevenue3yr), formatCurrencyEGP(fin.totalRevenue3yr - fin.totalProfit3yr), formatCurrencyEGP(fin.totalProfit3yr), formatCurrencyEGP(fin.totalProfit3yr)],
               ]}
-              caption="Yearly summary aggregated from the 36-month cash flow (single source of truth). Year-1 unit cost at Year-1 volume: unit cost is shown as “—” at zero volume, never as Infinity."
+              caption={tr.yearlyCaption}
             />
           </div>
           <p className="mt-3 text-[13px]">
-            Payback: <strong className="text-navy">{paybackText(fin.paybackMonths)}</strong> — Month 0 is the{" "}
-            {formatEGP(inputs.investment)} outflow; the payback month is the first month whose cumulative cash turns
-            non-negative, interpolated within that month. Sensitivity: a +10% price move changes Year-1 operating
-            profit by <strong className="text-navy">{formatEGP(fin.pricePlus10DeltaProfit)}</strong> (the payment
-            fee follows the price, so the variable cost moves with it).
+            {tr.paybackParagraph(paybackText(fin.paybackMonths), formatCurrencyEGP(inputs.investment), formatCurrencyEGP(fin.pricePlus10DeltaProfit))}
           </p>
           <div className="mt-4">
             <DataTable
-              headers={["Business investment I₀", "EGP", "Note"]}
+              headers={[tr.colInvestment, tr.colEgp, tr.colNote]}
               rows={[
-                ...snapshot.investment.breakdown.map((b) => [b.label, formatEGP(b.amount), b.note] as React.ReactNode[]),
-                ["Subtotal", formatEGP(snapshot.investment.subtotal), ""],
-                ["Contingency — 10% of subtotal", formatEGP(snapshot.investment.contingency), "A true 10%"],
-                ["Total business investment I₀", formatEGP(snapshot.investment.total), ""],
+                ...snapshot.investment.breakdown.map((b) => [b.label, formatCurrencyEGP(b.amount), b.note] as React.ReactNode[]),
+                [tr.rowSubtotal, formatCurrencyEGP(snapshot.investment.subtotal), ""],
+                [tr.rowContingency, formatCurrencyEGP(snapshot.investment.contingency), tr.rowContingencyNote],
+                [tr.rowInvestmentTotal, formatCurrencyEGP(snapshot.investment.total), ""],
               ]}
             />
           </div>
           <p className="mt-3 text-[13px]">
-            Feasibility-platform build budget: <strong className="text-navy">{formatEGP(snapshot.investment.platformBudget.total)}</strong>{" "}
-            ({snapshot.investment.platformBudget.breakdown.map((b) => `${b.label.toLowerCase()} ${formatEGP(b.amount)}`).join(", ")}) —{" "}
-            <strong className="text-navy">separate from the business investment</strong> and excluded from every ROI
-            and payback figure above.
+            {tr.platformBudgetParagraph(
+              formatCurrencyEGP(snapshot.investment.platformBudget.total),
+              snapshot.investment.platformBudget.breakdown.map((b) => `${b.label.toLowerCase()} ${formatCurrencyEGP(b.amount)}`).join(", "),
+            )}
           </p>
         </Section>
 
         {/* Scenario comparison */}
-        <Section title="6 · Scenario comparison">
+        <Section id="s6" title={tr.section6Title}>
           <DataTable
-            headers={["Scenario", "Price", "Variable cost", "Fixed / mo", "Y1 enrol. / mo", "Y1 profit", "3-yr profit", "Payback", "Net ROI 3-yr", "Break-even"]}
+            headers={[tr.colScenario, tr.colPrice, tr.colVariableCost, tr.colFixedPerMonth, tr.colY1Enrolments, tr.colY1Profit, tr.col3yrProfit, tr.colPayback, tr.colNetRoi3yr, tr.colBreakEven]}
             rows={snapshot.scenarios.map((s) => [
               s.name,
-              formatEGP(s.price),
-              formatEGP(s.variableCost, 2),
-              formatEGP(s.fixedCost),
+              formatCurrencyEGP(s.price),
+              formatCurrencyEGP(s.variableCost, 2),
+              formatCurrencyEGP(s.fixedCost),
               formatNumber(s.enrolmentsYear1),
-              formatEGP(s.year1Profit),
-              formatEGP(s.totalProfit3yr),
+              formatCurrencyEGP(s.year1Profit),
+              formatCurrencyEGP(s.totalProfit3yr),
               paybackText(s.paybackMonths),
-              formatPct(s.netROI3yr),
-              s.breakEvenThreshold !== null ? `${s.breakEvenThreshold} / mo` : "—",
+              formatPercent(s.netROI3yr),
+              s.breakEvenThreshold !== null ? tr.perMonthShort(formatNumber(s.breakEvenThreshold)) : "—",
             ])}
-            caption="Each scenario is a complete, independent assumption set. Editing one never modifies the others. Payback is formula-driven from the monthly cash flow in all three years."
+            caption={tr.scenarioCaption}
           />
           <p className="mt-3 text-[13px]">
-            The difference between the Conservative and Base outcomes is enrolment — roughly{" "}
-            {formatNumber(snapshot.scenarios.find((s) => s.id === "conservative")?.enrolmentsYear1 ?? 0)} vs{" "}
-            {formatNumber(snapshot.scenarios.find((s) => s.id === "base")?.enrolmentsYear1 ?? 0)} paid enrolments per month in Year 1 — which
-            is precisely what the demand experiment (Gate G-4) exists to test.
+            {tr.scenarioParagraph(
+              formatNumber(snapshot.scenarios.find((s) => s.id === "conservative")?.enrolmentsYear1 ?? 0),
+              formatNumber(snapshot.scenarios.find((s) => s.id === "base")?.enrolmentsYear1 ?? 0),
+            )}
           </p>
         </Section>
 
         {/* Location */}
-        <Section title="7 · Location analysis">
+        <Section id="s7" title={tr.section7Title}>
           {loc ? (
             <>
-              <p className="mb-3">
-                Optional physical centre (12 months, EGP). The online-only business does not inherit these costs;
-                the hybrid option is explicit.
-              </p>
+              <p className="mb-3">{tr.locationIntro}</p>
               <DataTable
                 headers={["", loc.sites[0]?.name ?? "Site A", loc.sites[1]?.name ?? "Site B"]}
                 rows={[
-                  ["Setup (one-off)", formatEGP(loc.sites[0]?.setupCost ?? 0), formatEGP(loc.sites[1]?.setupCost ?? 0)],
-                  ["Rent / month", formatEGP(loc.sites[0]?.rentMonthly ?? 0), formatEGP(loc.sites[1]?.rentMonthly ?? 0)],
-                  ["Security / month", formatEGP(loc.sites[0]?.securityMonthly ?? 0), formatEGP(loc.sites[1]?.securityMonthly ?? 0)],
-                  ["Operating / month", formatEGP(loc.sites[0]?.operatingMonthly ?? 0), formatEGP(loc.sites[1]?.operatingMonthly ?? 0)],
-                  ["Transport / month", formatEGP(loc.sites[0]?.transportMonthly ?? 0), formatEGP(loc.sites[1]?.transportMonthly ?? 0)],
-                  ["Monthly total", formatEGP(loc.sites[0]?.monthlyTotal ?? 0), formatEGP(loc.sites[1]?.monthlyTotal ?? 0)],
-                  ["Period total (12 mo)", formatEGP(loc.sites[0]?.periodTotal ?? 0), formatEGP(loc.sites[1]?.periodTotal ?? 0)],
+                  [tr.colSetup, formatCurrencyEGP(loc.sites[0]?.setupCost ?? 0), formatCurrencyEGP(loc.sites[1]?.setupCost ?? 0)],
+                  [tr.colRent, formatCurrencyEGP(loc.sites[0]?.rentMonthly ?? 0), formatCurrencyEGP(loc.sites[1]?.rentMonthly ?? 0)],
+                  [tr.colSecurity, formatCurrencyEGP(loc.sites[0]?.securityMonthly ?? 0), formatCurrencyEGP(loc.sites[1]?.securityMonthly ?? 0)],
+                  [tr.colOperating, formatCurrencyEGP(loc.sites[0]?.operatingMonthly ?? 0), formatCurrencyEGP(loc.sites[1]?.operatingMonthly ?? 0)],
+                  [tr.colTransport, formatCurrencyEGP(loc.sites[0]?.transportMonthly ?? 0), formatCurrencyEGP(loc.sites[1]?.transportMonthly ?? 0)],
+                  [tr.colMonthlyTotal, formatCurrencyEGP(loc.sites[0]?.monthlyTotal ?? 0), formatCurrencyEGP(loc.sites[1]?.monthlyTotal ?? 0)],
+                  [tr.colPeriodTotal, formatCurrencyEGP(loc.sites[0]?.periodTotal ?? 0), formatCurrencyEGP(loc.sites[1]?.periodTotal ?? 0)],
                 ]}
               />
               <p className="mt-3 text-[13px]">
-                Difference: <strong className="text-navy">{formatEGP(loc.difference)}</strong> in favour of{" "}
-                <strong className="text-navy">{loc.cheaperName}</strong>. {loc.crossoverNote}
+                {tr.locationDifference(formatCurrencyEGP(loc.difference), loc.cheaperName, loc.crossoverNote)}
               </p>
-              <h3 className="mb-2 mt-5 text-[14px] font-semibold text-navy">Lecture 6 classroom site selection (USD)</h3>
+              <h3 className="mb-2 mt-5 text-[14px] font-semibold text-ink">{tr.classroomHeading}</h3>
               <DataTable
                 headers={["", "Site A", "Site B"]}
                 rows={[
-                  ["Fixed (setup + rent + security)", `$${formatNumber(loc.classroom.siteA.fixed)}`, `$${formatNumber(loc.classroom.siteB.fixed)}`],
-                  ["Variable transport", `$${formatNumber(loc.classroom.siteA.variable)}`, `$${formatNumber(loc.classroom.siteB.variable)}`],
-                  ["Total cost", `$${formatNumber(loc.classroom.siteA.total)}`, `$${formatNumber(loc.classroom.siteB.total)}`],
+                  [tr.classroomFixed, <Ltr key="f">${formatNumber(loc.classroom.siteA.fixed)}</Ltr>, <Ltr key="f2">${formatNumber(loc.classroom.siteB.fixed)}</Ltr>],
+                  [tr.classroomVariable, <Ltr key="v">${formatNumber(loc.classroom.siteA.variable)}</Ltr>, <Ltr key="v2">${formatNumber(loc.classroom.siteB.variable)}</Ltr>],
+                  [tr.classroomTotal, <Ltr key="t">${formatNumber(loc.classroom.siteA.total)}</Ltr>, <Ltr key="t2">${formatNumber(loc.classroom.siteB.total)}</Ltr>],
                 ]}
               />
               <p className="mt-3 text-[13px]">
-                Lowest cost: <strong className="text-navy">{loc.classroom.cheaperName}</strong> — saves{" "}
-                <strong className="text-navy">${formatNumber(loc.classroom.difference)}</strong> at 50,000 m³. Crossover:{" "}
-                <strong className="text-navy">
-                  {loc.classroom.crossoverM3 !== null ? `${formatNumber(loc.classroom.crossoverM3, 0)} m³` : "none"}
-                </strong>{" "}
-                {loc.classroom.roundedCrossoverM3 !== null &&
-                  `(${formatNumber(loc.classroom.roundedCrossoverM3, 0)} m³ with the lecturer's rounded coefficients 6.9 vs 4.9). `}
-                {loc.classroom.boardCrossoverNote}
+                {tr.classroomParagraph(
+                  loc.classroom.cheaperName,
+                  `$${formatNumber(loc.classroom.difference)}`,
+                  loc.classroom.crossoverM3 !== null ? `${formatNumber(loc.classroom.crossoverM3, 0)} m³` : tr.classroomCrossoverNone,
+                  loc.classroom.roundedCrossoverM3 !== null
+                    ? tr.classroomRounded(formatNumber(loc.classroom.roundedCrossoverM3, 0))
+                    : "",
+                  loc.classroom.boardCrossoverNote,
+                )}
               </p>
-              <h3 className="mb-2 mt-5 text-[14px] font-semibold text-navy">Lecture 6 taxi operating cost (LE)</h3>
+              <h3 className="mb-2 mt-5 text-[14px] font-semibold text-ink">{tr.taxiHeading}</h3>
               <DataTable
-                headers={["", "Value"]}
+                headers={["", tr.colValue]}
                 rows={[
-                  ["Fixed cost / year", `${formatNumber(loc.taxi.fixed)} LE`],
-                  ["Per-km rate (components sum)", `${formatNumber(loc.taxi.componentRate, 3)} LE/km`],
-                  ["Per-km rate (board, truncated)", `${formatNumber(loc.taxi.boardRate, 2)} LE/km`],
-                  ["Variable cost at 50,000 km", `${formatNumber(loc.taxi.variable)} LE`],
-                  ["Total at 50,000 km (corrected)", `${formatNumber(loc.taxi.total)} LE`],
-                  ["Total with extra 2,000 km (corrected)", `${formatNumber(loc.taxi.totalWithExtra)} LE`],
-                  ["Cost / km (normal)", `${formatNumber(loc.taxi.costPerKmNormal, 3)} LE`],
-                  ["Cost / km (with extra distance)", `${formatNumber(loc.taxi.costPerKmWithExtra, 4)} LE`],
+                  [tr.taxiFixed, <Ltr key="fixed">{`${formatNumber(loc.taxi.fixed)} LE`}</Ltr>],
+                  [tr.taxiComponentRate, <Ltr key="comp">{`${formatNumber(loc.taxi.componentRate, 3)} LE/km`}</Ltr>],
+                  [tr.taxiBoardRate, <Ltr key="board">{`${formatNumber(loc.taxi.boardRate, 2)} LE/km`}</Ltr>],
+                  [tr.taxiVariable, <Ltr key="var">{`${formatNumber(loc.taxi.variable)} LE`}</Ltr>],
+                  [tr.taxiTotal, <Ltr key="total">{`${formatNumber(loc.taxi.total)} LE`}</Ltr>],
+                  [tr.taxiTotalExtra, <Ltr key="extra">{`${formatNumber(loc.taxi.totalWithExtra)} LE`}</Ltr>],
+                  [tr.taxiCostPerKm, <Ltr key="cpk">{`${formatNumber(loc.taxi.costPerKmNormal, 3)} LE`}</Ltr>],
+                  [tr.taxiCostPerKmExtra, <Ltr key="cpke">{`${formatNumber(loc.taxi.costPerKmWithExtra, 4)} LE`}</Ltr>],
                 ]}
               />
               <div className="mt-3">
-                <Callout tone="warning" title="Board arithmetic — discrepancy D4 (shown, never silently fixed).">
-                  <ul className="mt-1 list-disc pl-5">
+                <Callout tone="warning" title={tr.taxiDiscrepancyTitle}>
+                  <ul className="mt-1 list-disc ps-5">
                     {loc.taxi.boardDiscrepancy.map((d) => (
                       <li key={d}>{d}</li>
                     ))}
@@ -482,17 +537,17 @@ export default function ReportPage() {
               </div>
             </>
           ) : (
-            <Callout tone="warning" title="Location comparison unavailable.">
-              Two business sites and two classroom sites are required; the study currently has fewer. Restore the baseline to see this section.
+            <Callout tone="warning" title={tr.locationUnavailableTitle}>
+              {tr.locationUnavailableBody}
             </Callout>
           )}
         </Section>
 
         {/* Schedule */}
-        <Section title="8 · Project schedule — CPM, PERT, crashing">
+        <Section id="s8" title={tr.section8Title}>
           {!sched.valid ? (
-            <Callout tone="danger" title="The activity set is invalid — no schedule can be computed.">
-              <ul className="mt-1 list-disc pl-5">
+            <Callout tone="danger" title={tr.scheduleInvalidTitle}>
+              <ul className="mt-1 list-disc ps-5">
                 {sched.validationIssues.map((m) => (
                   <li key={m}>{m}</li>
                 ))}
@@ -501,137 +556,149 @@ export default function ReportPage() {
           ) : (
             <>
               <p>
-                Platform build: <strong className="text-navy">{sched.duration} working days</strong>. Critical path
-                {sched.criticalPaths.length > 1 ? "s" : ""}:{" "}
-                <strong className="text-navy">
-                  {sched.criticalPaths.map((p) => p.join("–")).join(" · ")}
-                </strong>
-                . The backward pass uses LF = minimum LS of successors (the v1.1 fix).
+                {tr.scheduleIntro(
+                  formatNumber(sched.duration ?? 0),
+                  sched.criticalPaths.map((p) => p.join("–")).join(" · "),
+                  sched.criticalPaths.length > 1,
+                )}
               </p>
               <div className="mt-4">
                 <DataTable
-                  headers={["Activity", "Slack (days)", "Critical?"]}
-                  rows={sched.slacks.map((s) => [s.id, formatNumber(s.slack), s.critical ? "Yes" : "No"])}
+                  headers={[tr.colActivity, tr.colSlack, tr.colCritical]}
+                  rows={sched.slacks.map((s) => [
+                    <Ltr key={s.id}>{s.id}</Ltr>,
+                    formatNumber(s.slack),
+                    s.critical ? tr.criticalYes : tr.criticalNo,
+                  ])}
                 />
               </div>
               {sched.pert && (
                 <>
-                  <h3 className="mb-2 mt-5 text-[14px] font-semibold text-navy">PERT</h3>
+                  <h3 className="mb-2 mt-5 text-[14px] font-semibold text-ink">{tr.pertHeading}</h3>
                   <p className="text-[13px]">
-                    Expected duration <strong className="text-navy">{formatNumber(sched.pert.expected, 2)} days</strong>{" "}
-                    (critical path {sched.pert.criticalPath.join("–")}), path variance{" "}
-                    {formatNumber(sched.pert.variance, 2)}, σ = {formatNumber(sched.pert.sigma, 2)}. Z at 75 days ={" "}
-                    {formatNumber(sched.pert.zScore, 2)}; probability of finishing by 75 days ={" "}
-                    <strong className="text-navy">{formatPct(sched.pert.probability, 1)}</strong>.
-                    {sched.pert.multiPathWarning ? ` ${sched.pert.multiPathWarning}` : ""}
+                    {tr.pertBody(
+                      formatNumber(sched.pert.expected, 2),
+                      sched.pert.criticalPath.join("–"),
+                      formatNumber(sched.pert.variance, 2),
+                      formatNumber(sched.pert.sigma, 2),
+                      formatNumber(sched.pert.zScore, 2),
+                      formatPercent(sched.pert.probability, 1),
+                      sched.pert.multiPathWarning ? ` ${sched.pert.multiPathWarning}` : "",
+                    )}
                   </p>
                 </>
               )}
               {sched.crashing && (
                 <>
-                  <h3 className="mb-2 mt-5 text-[14px] font-semibold text-navy">Economic time crashing</h3>
+                  <h3 className="mb-2 mt-5 text-[14px] font-semibold text-ink">{tr.crashingHeading}</h3>
                   <p className="text-[13px]">
-                    Benefit per day saved: <strong className="text-navy">{formatEGP(sched.crashing.benefitPerDay)} / day</strong>{" "}
-                    (illustrative, owner-set — OD-09). Technical minimum:{" "}
-                    <strong className="text-navy">{sched.crashing.minimumDuration} days</strong> at{" "}
-                    +{formatEGP(sched.crashing.totalCostAtMinimum)} additional cost
-                    {sched.crashing.cumulativeNetBenefitAtMinimum !== null &&
-                      ` (net ${formatEGP(sched.crashing.cumulativeNetBenefitAtMinimum)})`}.{" "}
-                    {sched.crashing.economicOptimum
-                      ? `Economic optimum: ${sched.crashing.economicOptimum.duration} days (step ${sched.crashing.economicOptimum.stepIndex}, net +${formatEGP(sched.crashing.economicOptimum.cumulativeNetBenefit)}).`
-                      : "No economic optimum is confirmed."}{" "}
-                    {sched.crashing.stopRecommendation}
+                    {tr.crashingBody(
+                      formatCurrencyEGP(sched.crashing.benefitPerDay),
+                      formatNumber(sched.crashing.minimumDuration),
+                      formatCurrencyEGP(sched.crashing.totalCostAtMinimum),
+                      sched.crashing.cumulativeNetBenefitAtMinimum !== null
+                        ? tr.crashingNetAtMinimum(formatCurrencyEGP(sched.crashing.cumulativeNetBenefitAtMinimum))
+                        : "",
+                      sched.crashing.economicOptimum
+                        ? tr.crashingOptimum(
+                          formatNumber(sched.crashing.economicOptimum.duration),
+                          formatNumber(sched.crashing.economicOptimum.stepIndex),
+                          formatCurrencyEGP(sched.crashing.economicOptimum.cumulativeNetBenefit),
+                        )
+                        : tr.crashingOptimumNone,
+                      sched.crashing.stopRecommendation,
+                    )}
                   </p>
                   <div className="mt-3">
                     <DataTable
-                      headers={["Step", "Crashed", "Duration after", "Step cost", "Cumulative cost", "Net benefit (step)"]}
+                      headers={[tr.colStep, tr.colCrashed, tr.colDurationAfter, tr.colStepCost, tr.colCumulativeCost, tr.colNetBenefitStep]}
                       rows={sched.crashing.steps.map((s) => [
-                        String(s.step),
-                        s.crashedActivityIds.join(" + "),
-                        `${s.durationAfter} d`,
-                        formatEGP(s.stepCost),
-                        formatEGP(s.cumulativeCost),
-                        s.netBenefitStep !== null ? formatEGP(s.netBenefitStep) : "—",
+                        formatNumber(s.step),
+                        <Ltr key={s.step}>{s.crashedActivityIds.join(" + ")}</Ltr>,
+                        tr.daysShort(formatNumber(s.durationAfter)),
+                        formatCurrencyEGP(s.stepCost),
+                        formatCurrencyEGP(s.cumulativeCost),
+                        s.netBenefitStep !== null ? formatCurrencyEGP(s.netBenefitStep) : "—",
                       ])}
                     />
                   </div>
                 </>
               )}
-              <h3 className="mb-2 mt-5 text-[14px] font-semibold text-navy">Lecture 4 classroom crashing (finding E-01)</h3>
+              <h3 className="mb-2 mt-5 text-[14px] font-semibold text-ink">{tr.lecture4Heading}</h3>
               <p className="text-[13px]">
-                Classroom sequence 20 → 19 → 18 → 17 days (crash c $300, e $600, f $800; total benefit $3,000;
-                net benefit <strong className="text-navy">+$1,300</strong>). The 17-day point is the{" "}
-                <strong className="text-navy">economic stopping point</strong>, not the technical minimum: the network
-                can reach <strong className="text-navy">15 days</strong> at +$4,000 total cost (net{" "}
-                {sched.lecture4.netBenefitAtTechnicalMinimum !== null
-                  ? `+$${formatNumber(sched.lecture4.netBenefitAtTechnicalMinimum)}`
-                  : "—"}
-                ), which is less than the +$1,300 at 17 days — so the economic optimum stays at 17 days. The
-                workbook labels 17 days &ldquo;Minimum duration&rdquo;; the engine reports the true technical minimum
-                separately and this report shows both.
+                {tr.lecture4Body(
+                  sched.lecture4.netBenefitAtTechnicalMinimum !== null
+                    ? `+$${formatNumber(sched.lecture4.netBenefitAtTechnicalMinimum)}`
+                    : "—",
+                )}
               </p>
             </>
           )}
         </Section>
 
         {/* Nonlinear */}
-        <Section title="9 · Nonlinear cost analysis (Lecture 5)">
+        <Section id="s9" title={tr.section9Title}>
           <p>
-            Cost function C(x) = {nonlin.coeffs.c0} + {nonlin.coeffs.c1}x + {nonlin.coeffs.c2}x² + {nonlin.coeffs.c3}x³,
-            market price Cm = {nonlin.price}, feasible domain x ≥ 0.
+            {tr.nonlinearIntroLabel}{" "}
+            <Formula>
+              C(x) = {fmtNumLatn(nonlin.coeffs.c0)} + {fmtNumLatn(nonlin.coeffs.c1)}x + {fmtNumLatn(nonlin.coeffs.c2)}x² + {fmtNumLatn(nonlin.coeffs.c3)}x³
+            </Formula>
+            {tr.nonlinearIntroSuffix(formatNumber(nonlin.price))}
           </p>
           <div className="mt-4">
             <DataTable
-              headers={["Result", "Value"]}
+              headers={[tr.colNonlinearResult, tr.colNonlinearValue]}
               rows={[
-                ["Profit-maximising volume x*", nonlin.optimum ? formatNumber(nonlin.optimum.x, 2) : "No finite maximum"],
-                ["Maximum profit", nonlin.optimum ? formatNumber(nonlin.optimum.profit, 2) : "—"],
-                ["Optimum kind", nonlin.optimumKind],
-                ["π″(x*) — second-derivative test", nonlin.secondDerivativeProfitAtOptimum !== null ? formatNumber(nonlin.secondDerivativeProfitAtOptimum, 2) : "—"],
-                ["Minimum AVC (minimum acceptable price)", nonlin.minAVC ? `${formatNumber(nonlin.minAVC.minAVC, 2)} at x = ${formatNumber(nonlin.minAVC.x, 2)}` : nonlin.minAVCReason],
-                ["Total cost at min-AVC volume", nonlin.totalCostAtMinAVC !== null ? formatNumber(nonlin.totalCostAtMinAVC, 2) : "—"],
-                ["Break-even volumes", nonlin.breakEvenVolumes.length > 0 ? nonlin.breakEvenVolumes.map((v) => formatNumber(v, 2)).join(" · ") : "None in [0, 100]"],
-                [`Loss at price ${nonlin.shutdownPrice}, x = ${nonlin.shutdownVolume}`, formatNumber(nonlin.shutdownLoss, 2)],
+                [tr.nonlinearOptimum, nonlin.optimum ? formatNumber(nonlin.optimum.x, 2) : tr.nonlinearOptimumNone],
+                [tr.nonlinearMaxProfit, nonlin.optimum ? formatNumber(nonlin.optimum.profit, 2) : "—"],
+                [tr.nonlinearOptimumKind, nonlin.optimumKind],
+                [tr.nonlinearSecondDerivative, nonlin.secondDerivativeProfitAtOptimum !== null ? formatNumber(nonlin.secondDerivativeProfitAtOptimum, 2) : "—"],
+                [tr.nonlinearMinAvc, nonlin.minAVC ? tr.minAvcValue(formatNumber(nonlin.minAVC.minAVC, 2), formatNumber(nonlin.minAVC.x, 2)) : nonlin.minAVCReason],
+                [tr.nonlinearTotalCostAtMinAvc, nonlin.totalCostAtMinAVC !== null ? formatNumber(nonlin.totalCostAtMinAVC, 2) : "—"],
+                [tr.nonlinearBreakEvenVolumes, nonlin.breakEvenVolumes.length > 0 ? nonlin.breakEvenVolumes.map((v) => formatNumber(v, 2)).join(" · ") : tr.nonlinearBreakEvenNone],
+                [tr.nonlinearShutdownLoss(formatNumber(nonlin.shutdownPrice), formatNumber(nonlin.shutdownVolume)), formatNumber(nonlin.shutdownLoss, 2)],
               ]}
             />
           </div>
           {nonlin.stationaryPoints.length > 0 && (
             <p className="mt-3 text-[13px]">
-              Stationary points:{" "}
-              {nonlin.stationaryPoints.map((p) => `x = ${formatNumber(p.x, 2)} (${p.classification}, π″ = ${formatNumber(p.secondDerivativeProfit, 2)})`).join("; ")}
-              {nonlin.rejectedRoots.length > 0 &&
-                `. Rejected root${nonlin.rejectedRoots.length > 1 ? "s" : ""} outside x ≥ 0: ${nonlin.rejectedRoots.map((r) => formatNumber(r, 2)).join(", ")}.`}
+              {tr.stationaryPoints(
+                nonlin.stationaryPoints.map((p) => tr.stationaryPoint(formatNumber(p.x, 2), p.classification, formatNumber(p.secondDerivativeProfit, 2))).join("; "),
+                nonlin.rejectedRoots.length > 0
+                  ? tr.rejectedRoots(nonlin.rejectedRoots.map((r) => formatNumber(r, 2)).join(", "))
+                  : "",
+              )}
             </p>
           )}
           {nonlin.notes.map((n) => (
-            <p key={n} className="mt-2 text-[13px] text-slate-custom">{n}</p>
+            <p key={n} className="mt-2 text-[13px] text-muted">{n}</p>
           ))}
-          <p className="mt-3 text-[13px] text-slate-custom">
-            Note: the workbook&apos;s Nonlinear B23 mislabels C″(x*) = +10 as π″ (finding E-02). The correct
-            second derivative of profit is π″(3) = −10, which is what this report uses for the maximum test.
-          </p>
+          <p className="mt-3 text-[13px] text-muted">{tr.e02Note}</p>
         </Section>
 
         {/* Risk */}
-        <Section title="10 · Risk analysis">
+        <Section id="s10" title={tr.section10Title}>
           <p>
-            {snapshot.risks.total} risks registered — {snapshot.risks.byBand.High} High,{" "}
-            {snapshot.risks.byBand.Medium} Medium, {snapshot.risks.byBand.Low} Low; average score{" "}
-            {formatNumber(snapshot.risks.averageScore, 1)}. Score = probability × impact (1–5 each); bands Low 1–6,
-            Medium 8–12, High 15–25 (scores 7, 13, 14 cannot occur as P × I products).
+            {tr.riskIntro(
+              snapshot.risks.total,
+              snapshot.risks.byBand.High ?? 0,
+              snapshot.risks.byBand.Medium ?? 0,
+              snapshot.risks.byBand.Low ?? 0,
+              formatNumber(snapshot.risks.averageScore, 1),
+            )}
           </p>
           {snapshot.risks.highRisksComplete ? (
             <div className="mt-3">
-              <Callout tone="success" title="Risk gate passed — every high risk has an owner and a mitigation.">
-                The risk section of this report can be declared ready.
+              <Callout tone="success" title={tr.riskGatePassedTitle}>
+                {tr.riskGatePassedBody}
               </Callout>
             </div>
           ) : (
             <div className="mt-3">
-              <Callout tone="danger" title="Risk gate blocked — the following high risks lack an owner or a mitigation.">
-                <ul className="mt-1 list-disc pl-5">
+              <Callout tone="danger" title={tr.riskGateBlockedTitle}>
+                <ul className="mt-1 list-disc ps-5">
                   {snapshot.risks.highRisksMissing.map((r) => (
-                    <li key={r.id}><strong>{r.id}</strong> — {r.title}</li>
+                    <li key={r.id}><strong><Ltr>{r.id}</Ltr></strong> — {r.title}</li>
                   ))}
                 </ul>
               </Callout>
@@ -639,98 +706,109 @@ export default function ReportPage() {
           )}
           <div className="mt-4">
             <TextTable
-              headers={["ID", "Risk", "P × I", "Band", "Owner", "Mitigation"]}
+              headers={[tr.colRiskId, tr.colRiskTitle, tr.colRiskScore, tr.colRiskBand, tr.colRiskOwner, tr.colRiskMitigation]}
               rows={snapshot.risks.items
                 .filter((r) => r.band !== "Low")
-                .map((r) => [r.id, r.title, `${r.probability} × ${r.impact} = ${r.score}`, r.band, r.owner || "—", r.mitigation || "—"])}
+                .map((r) => [
+                  <Ltr key={r.id}>{r.id}</Ltr>,
+                  r.title,
+                  <Ltr key={`${r.id}-score`} className="whitespace-nowrap">{`${r.probability} × ${r.impact} = ${r.score}`}</Ltr>,
+                  bandLabel(r.band),
+                  r.owner || "—",
+                  r.mitigation || "—",
+                ])}
             />
-            <p className="mt-2 text-[12px] text-slate-custom">
-              Low risks are listed in the Risk Analysis module; only Medium and High risks are reproduced here.
-            </p>
+            <p className="mt-2 text-[12px] text-muted">{tr.riskLowNote}</p>
           </div>
         </Section>
 
         {/* Recommendation */}
-        <Section title="11 · Final recommendation">
+        <Section id="s11" title={tr.section11Title}>
           <p>
-            <strong className="text-navy">Recommendation: {snapshot.verdict}.</strong> Proceed to the validation
-            gates — and treat the underlying business as conditionally feasible, not proven. On the Base illustrative
-            assumptions the business breaks even at {be.defined ? `${be.thresholdCeil} paid enrolments per month` : "no break-even volume"}{" "}
-            and recovers the {formatEGP(inputs.investment)} investment in {paybackText(fin.paybackMonths)}. On
-            Conservative assumptions payback stretches to{" "}
-            {paybackText(snapshot.scenarios.find((s) => s.id === "conservative")?.paybackMonths ?? null)} and Year-1 profit falls to{" "}
-            {formatEGP(snapshot.scenarios.find((s) => s.id === "conservative")?.year1Profit ?? 0)}. No investment decision should be taken until the
-            five validation gates below pass or are explicitly accepted by the owner.
+            <strong className="text-ink">{tr.recommendationBadge(tr.verdict)}.</strong>{" "}
+            {tr.recommendationBody(
+              be.defined ? tr.recommendationBeDefined(formatNumber(be.thresholdCeil ?? 0)) : tr.recommendationBeUndefined,
+              formatCurrencyEGP(inputs.investment),
+              paybackText(fin.paybackMonths),
+              paybackText(snapshot.scenarios.find((s) => s.id === "conservative")?.paybackMonths ?? null),
+              formatCurrencyEGP(snapshot.scenarios.find((s) => s.id === "conservative")?.year1Profit ?? 0),
+            )}
           </p>
           <div className="mt-4">
             <TextTable
-              headers={["Gate", "Requirement", "Status"]}
-              rows={snapshot.gates.map((g) => [g.id, `${g.name} — ${g.description}`, g.status === "pending" ? "Pending" : g.status === "passed" ? "Passed" : "Accepted by owner"])}
+              headers={[tr.colGate, tr.colRequirement, tr.colStatus]}
+              rows={snapshot.gates.map((g) => {
+                const names = gateName(g);
+                return [
+                  <Ltr key={g.id}>{g.id}</Ltr>,
+                  `${names.name} — ${names.description}`,
+                  gateStatusLabel(g.status),
+                ];
+              })}
             />
           </div>
         </Section>
 
         {/* Assumption register */}
-        <Section title="Appendix A · Assumption register">
-          <p className="mb-3 text-[13px]">
-            Every figure in this report traces to one of these assumptions or to a sourced fact in Appendix B.
-            Confidence “Low” means the value is illustrative until its gate passes.
-          </p>
+        <Section id="app-a" title={tr.appendixATitle}>
+          <p className="mb-3 text-[13px]">{tr.appendixAIntro}</p>
           <TextTable
-            headers={["ID", "Assumption", "Value", "Confidence", "Validated by", "Status"]}
-            rows={snapshot.assumptions.map((a) => [a.id, a.assumption, a.value, a.confidence, a.validatedBy, a.status])}
+            headers={[tr.colAssumptionId, tr.colAssumption, tr.colAssumptionValue, tr.colConfidence, tr.colValidatedBy, tr.colStatus]}
+            rows={snapshot.assumptions.map((a) => [
+              <Ltr key={a.id}>{a.id}</Ltr>,
+              a.assumption,
+              a.value,
+              confidenceLabel(a.confidence),
+              a.validatedBy,
+              a.status,
+            ])}
           />
         </Section>
 
         {/* Sources */}
-        <Section title="Appendix B · Sources & references">
+        <Section id="app-b" title={tr.appendixBTitle}>
           <TextTable
-            headers={["ID", "Source", "Date", "Confidence", "Facts used"]}
+            headers={[tr.colSourceId, tr.colSource, tr.colSourceDate, tr.colConfidence, tr.colSourceFacts]}
             rows={snapshot.sources.map((s) => [
-              s.id,
+              <Ltr key={s.id}>{s.id}</Ltr>,
               <span key={s.id}>
                 <a href={s.url} target="_blank" rel="noreferrer" className="font-medium text-teal-700 underline">
                   {s.title}
                 </a>{" "}
                 — {s.publisher}
               </span>,
-              s.date,
-              s.confidence,
+              <Ltr key={`${s.id}-date`} className="whitespace-nowrap">{s.date}</Ltr>,
+              sourceConfidenceLabel(s.confidence),
               s.facts,
             ])}
           />
-          <p className="mt-3 text-[13px] text-slate-custom">
-            Market definitions differ by source (online education only vs broader EdTech vs paid-learner EdTech vs
-            smart learning); this report shows the range, never a single picked number. Lecture exercises are
-            transcribed from Project_Management_Lectures.pdf, Lecture_5.pdf and Lecture_6.pdf; board-arithmetic
-            discrepancies D1–D6 are documented in Blueprint v1.1 §3.5, with corrected values used throughout.
-          </p>
+          <p className="mt-3 text-[13px] text-muted">{tr.appendixBNote}</p>
         </Section>
 
         {/* Validation status */}
-        <Section title="Appendix C · Validation status">
+        <Section id="app-c" title={tr.appendixCTitle}>
           <p>
-            Mathematical engines: pure TypeScript, tested independently of the UI (FIN / PM / LOC / NL suites;
-            workbook parity checked). This snapshot was generated from the live study state at{" "}
-            {fmtDate(snapshot.generatedAt)}; the study was last updated at {fmtDate(snapshot.studyUpdatedAt)}.
-            Validation gates: {snapshot.gatesPassed} of {snapshot.gatesTotal} passed or accepted. Risk gate:{" "}
-            {snapshot.risks.highRisksComplete ? "passed" : "blocked"}.{" "}
-            {snapshot.draft
-              ? "This document is a DRAFT — assumptions unvalidated."
-              : "All gates passed or accepted — the DRAFT watermark is cleared, and the recommendation remains conditional on the assumptions in Appendix A."}
+            {tr.appendixCBody(
+              formatDate(snapshot.generatedAt),
+              formatDate(snapshot.studyUpdatedAt),
+              snapshot.gatesPassed,
+              snapshot.gatesTotal,
+              snapshot.risks.highRisksComplete ? tr.riskGatePassedWord : tr.riskGateBlockedWord,
+              snapshot.draft ? tr.appendixCDraft : tr.appendixCComplete,
+            )}
           </p>
-          <p className="mt-3 text-[13px] text-slate-custom">
-            Operating profit in this report is pre-tax and pre-depreciation. It is never labelled “net profit”.
-            ROI is simple net ROI over the stated 3-year horizon, with the gross ratio shown separately.
-          </p>
+          <p className="mt-3 text-[13px] text-muted">{tr.appendixCNote}</p>
         </Section>
       </div>
 
       {/* Print-only footer */}
-      <div className="print-only mt-4 border-t border-line pt-2 text-[12px] text-slate-custom">
+      <div className="print-only mt-4 border-t border-border pt-2 text-[12px] text-muted">
         <p>
-          Smart Academy — Feasibility Study Report · {snapshot.scenario.name} scenario · Generated {fmtDate(snapshot.generatedAt)} ·
-          {snapshot.draft ? " DRAFT — ASSUMPTIONS UNVALIDATED" : " Validation gates complete"}
+          {tr.printFooter(
+            snapshot.scenario.name,
+            formatDate(snapshot.generatedAt),
+            snapshot.draft ? tr.printFooterDraft : tr.printFooterComplete,
+          )}
         </p>
       </div>
     </>

@@ -1,10 +1,12 @@
 "use client";
 /**
- * Module 2 — Market Feasibility.
- * Evidence, not assertion. Market size is shown as a RANGE by definition,
- * never a single picked number. Competitor figures are never invented:
- * where no figure was verified, the platform says so. The demand model is
- * bottom-up: addressable → reachable → converted, with every step shown.
+ * Module 2 — Market Feasibility (redesigned).
+ * A research workspace, not an infographic: sourced facts with their
+ * sources inspectable, the market size as a RANGE by definition, a
+ * bottom-up demand model with every step shown, a competitor table
+ * that says "not verified" once instead of ten times, and SWOT as
+ * prose, not pastel boxes. Market facts are sourced (S1–S8); the
+ * demand-model inputs are labelled assumptions.
  */
 import { useMemo, useState } from "react";
 import {
@@ -14,57 +16,57 @@ import {
   DataTable,
   EvidenceBadge,
   Field,
-  Kpi,
   NumberInput,
   PageHeader,
 } from "@/components/ui";
+import { Formula, Ltr } from "@/components/ui";
 import { useStudy } from "@/lib/store";
+import { useLocale } from "@/lib/i18n";
 import { breakEven, fixedCostPerMonth } from "@/lib/engines/finance";
 import { MARKET_SIZE_RANGE, MARKET_SOURCES } from "@/lib/data/baseline";
-import { formatEGP, formatNumber } from "@/lib/types";
 
-const SEGMENTS = [
-  { id: "S1", name: "Secondary students", note: "Largest", need: "Exam revision, curriculum-mapped lessons", willingness: "Price-sensitive; parent pays", reach: "Mobile, Arabic-first, short video", focus: "MVP focus" },
-  { id: "S2", name: "University students", note: "", need: "Skills, English, employability", willingness: "Moderate; instalments help", reach: "Mobile + laptop, bilingual", focus: "MVP focus" },
-  { id: "S3", name: "Young professionals", note: "", need: "Career skills, certificates", willingness: "Highest per course", reach: "Evenings, laptop, LinkedIn", focus: "Margin opportunity in Year 2" },
-  { id: "S4", name: "Schools / institutions", note: "", need: "Licensed content, reporting", willingness: "Contract, annual", reach: "Direct sales (future)", focus: "Not modelled in the Base case" },
-];
-
-const COMPETITORS = [
-  { name: "Nafham", segment: "Egyptian school students", note: "Named in sourced reporting [S5][S6][S8]" },
-  { name: "Edraak", segment: "Regional online learning", note: "Named in sourced reporting [S5][S6][S8]" },
-  { name: "Noon Academy", segment: "Regional tutoring / revision", note: "Named in sourced reporting [S5][S6][S8]" },
-  { name: "Almentor", segment: "Arabic professional learning", note: "Named in sourced reporting [S5][S6][S8]" },
-  { name: "Orcas", segment: "Tutoring marketplace", note: "Acquired by Baims, Jan 2024 [S1][S8]" },
-  { name: "iSchool", segment: "Coding for school students", note: "Named in sourced reporting [S8]" },
-  { name: "El-Kheta", segment: "Egyptian-curriculum tutoring", note: "Named in sourced reporting [S8]" },
-  { name: "Sprints.ai", segment: "Tech upskilling", note: "Raised USD 3m, Mar 2024 [S1]" },
-  { name: "Eyouth", segment: "Youth skills / employability", note: "Named in sourced reporting [S8]" },
-  { name: "EdVentures", segment: "EdTech investor (not an operator)", note: "Nahdet Misr's EdTech investor, 22 portfolio companies [S1]" },
-];
-
-const SWOT: { quadrant: string; tone: "teal" | "gold" | "navy" | "accent"; items: string[] }[] = [
-  { quadrant: "Strengths", tone: "teal", items: ["Low marginal cost per additional paid enrolment; content reusable across cohorts."] },
-  { quadrant: "Weaknesses", tone: "gold", items: ["No brand, no content library, no instructor network at launch; content production is the largest one-off cost."] },
-  { quadrant: "Opportunities", tone: "navy", items: ["28.9m pre-university students; mobile internet 84m users; government digital-education push (Education 2.0, Egyptian Knowledge Bank)."] },
-  { quadrant: "Threats", tone: "accent", items: ["Price sensitivity and EGP volatility; free / pirated content; large regional platforms; payment-fee and tax treatment unconfirmed (OD-05)."] },
-];
-
-const FORECASTERS = [
-  { source: "IMARC — Egypt Online Education [S5]", definedAs: "Online education only", size: "USD 385.2m (2025)", forecast: "USD 2,711.8m by 2034; CAGR 23.49%", confidence: "Medium" },
-  { source: "IMARC — Egypt EdTech [S6]", definedAs: "Broader EdTech (platforms, tools, services)", size: "USD 978.0m (2025)", forecast: "USD 2,538.7m by 2034; CAGR 10.85%", confidence: "Medium" },
-  { source: "Ken Research via Arab Finance [S1]", definedAs: "Paid-learner EdTech revenue", size: "USD 875m (2025); 9m paid accounts", forecast: "From USD 441m (2020); 6.1m paid accounts (2020)", confidence: "Medium" },
-  { source: "6Wresearch — Smart Learning [S7]", definedAs: "Smart learning (LMS, adaptive, classroom tech)", size: "USD 1,182m (2025)", forecast: "USD 2,128m by 2032; CAGR 12.5%", confidence: "Medium" },
-];
+/** Simple table where text columns align to the start and numbers to the end. */
+function PlainTable({ headers, rows, aligns }: {
+  headers: string[];
+  rows: React.ReactNode[][];
+  aligns?: ("start" | "end")[];
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-table">
+        <thead>
+          <tr className="border-b border-border">
+            {headers.map((h, i) => (
+              <th key={i} scope="col" className={`px-3 py-2 font-semibold text-ink-soft ${i === 0 ? "ps-0" : ""} ${aligns?.[i] === "end" ? "text-end" : "text-start"}`}>
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className="border-b border-border align-top last:border-0 hover:bg-bg">
+              {r.map((c, j) => (
+                <td key={j} className={`px-3 py-2 ${j === 0 ? "ps-0 font-medium text-ink" : ""} ${aligns?.[j] === "end" ? "tnum text-end text-ink-soft" : "text-start text-ink-soft"}`}>
+                  {c}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export default function MarketPage() {
   const { study } = useStudy();
+  const { t, formatNumber, formatCurrencyEGP } = useLocale();
+  const m = t.business.market;
   const active =
     study.scenarios.find((s) => s.id === study.activeScenarioId) ?? study.scenarios[0];
   const inputs = active?.inputs;
 
-  // Bottom-up demand model (local component state — a teaching model, not
-  // a stored assumption). Defaults reproduce the 220 / month Year-1 figure.
   const [addressable, setAddressable] = useState(220_000);
   const [reachablePct, setReachablePct] = useState(10);
   const [conversionPct, setConversionPct] = useState(1);
@@ -75,91 +77,116 @@ export default function MarketPage() {
     return { reachable, expected };
   }, [addressable, reachablePct, conversionPct]);
 
+  const names = t.business.scenarioNames;
+  const scenarioDisplay = active
+    ? active.id === "conservative" ? names.conservative : active.id === "base" ? names.base : active.id === "optimistic" ? names.optimistic : active.name
+    : "";
+  const confidenceText = (c: string) =>
+    c === "High" ? m.confidenceHigh : c === "Medium-High" ? m.confidenceMediumHigh : c === "Medium" ? m.confidenceMedium : c === "Low-Medium" ? m.confidenceLowMedium : c;
   const fixed = inputs ? fixedCostPerMonth(inputs) : 0;
   const pricePoints = [900, 1200, 1500];
+
+  const stats: { label: string; value: string; source: string }[] = [
+    { label: m.statStudents, value: "28.9m", source: m.statStudentsSource },
+    { label: m.statInternet, value: "74.6%", source: m.statInternetSource },
+    { label: m.statMobileSubs, value: "110.41m", source: m.statMobileSubsSource },
+    { label: m.statMobileInternet, value: "84.24m", source: m.statMobileInternetSource },
+    { label: m.statSchools, value: "92.9%", source: m.statSchoolsSource },
+  ];
 
   return (
     <>
       <PageHeader
-        eyebrow="Module 2 · Market Feasibility"
-        title="Market Feasibility"
-        description="Egypt's education market is large, young and increasingly online — but published market sizes disagree by a factor of three. This page reports the range, explains why, and derives demand bottom-up so no revenue figure ever rests on 'x% of the total market'."
+        eyebrow={m.eyebrow}
+        title={m.title}
+        description={m.description}
         actions={<EvidenceBadge kind="evidence" />}
       />
 
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <Kpi label="Pre-university students" value="28.9m" sub="2024/25 enrolment · CAPMAS via Arab Finance [S1]" tone="teal" />
-        <Kpi label="Internet use" value="74.6%" sub="2024 (World Bank [S3]); 72.2% in 2022/23 (MCIT [S2])" tone="teal" />
-        <Kpi label="Mobile subscriptions" value="110.41m" sub="June 2024 · MCIT [S2]" tone="navy" />
-        <Kpi label="Active mobile internet users" value="84.24m" sub="2024 · CAPMAS via SceneNow [S4]" tone="navy" />
-        <Kpi label="Schools connected to internet" value="92.9%" sub="2024/25 · CAPMAS via Arab Finance [S1]" tone="green" />
+      <div className="mb-5">
+        <Card title={m.statsTitle} subtitle={m.statsSubtitle}>
+          <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+            {stats.map((s) => (
+              <div key={s.label} className="border-s-2 border-s-primary ps-3">
+                <dt className="text-label uppercase text-muted">{s.label}</dt>
+                <dd className="tnum mt-0.5 text-[22px] font-bold leading-none text-ink">{s.value}</dd>
+                <dd className="mt-1 text-caption text-muted">{s.source}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
       </div>
 
       <div className="mb-5 grid gap-5 lg:grid-cols-2">
         <Card
-          title="Market size — the honest range"
-          subtitle="Four forecasters, four definitions. The range is shown; no single size is quoted."
-          action={<Badge tone="navy">USD {formatNumber(MARKET_SIZE_RANGE.lowUsdM)}m – {formatNumber(MARKET_SIZE_RANGE.highUsdM)}m</Badge>}
+          className="min-w-0"
+          title={m.rangeTitle}
+          subtitle={m.rangeSubtitle}
+          action={<Badge tone="navy">{m.rangeBadge(formatNumber(MARKET_SIZE_RANGE.lowUsdM), formatNumber(MARKET_SIZE_RANGE.highUsdM))}</Badge>}
         >
-          <DataTable
-            headers={["Source", "Market defined as", "Size", "Forecast"]}
-            rows={FORECASTERS.map((f) => [f.source, f.definedAs, f.size, f.forecast])}
-            caption="The estimates differ because they define the market differently (online courses only vs all EdTech vs smart learning) and because all are commercial forecasts, not official statistics. All accessed 5 Dec 2026."
+          <PlainTable
+            headers={[m.rangeTableSource, m.rangeTableDefined, m.rangeTableSize, m.rangeTableForecast]}
+            aligns={["start", "start", "end", "start"]}
+            rows={m.forecasters.map((f) => [
+              <Ltr key="s">{f.source}</Ltr>,
+              f.definedAs,
+              <Ltr key="z">{f.size}</Ltr>,
+              <Ltr key="f">{f.forecast}</Ltr>,
+            ])}
           />
-          <p className="mt-3 text-[13px] leading-relaxed text-slate-custom">
-            {MARKET_SIZE_RANGE.note} Smart Academy&apos;s revenue is therefore modelled bottom-up
-            (enrolments × price), never as a share of any total-market figure.
-          </p>
+          <p className="mt-3 text-caption text-muted">{m.rangeCaption}</p>
+          <p className="mt-2 text-supporting leading-relaxed text-ink-soft">{m.rangeNote}</p>
         </Card>
 
-        <Card
-          title="Bottom-up demand model"
-          subtitle="Addressable → reachable → converted. A single 'expected demand' number with no derivation is a defect — every step is shown."
-        >
+        <Card title={m.demandTitle} subtitle={m.demandSubtitle} className="min-w-0">
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Addressable students (chosen segments)" hint="Assumption: 0.76% of the sourced 28.9m pre-university population">
-              <NumberInput value={addressable} onChange={(n) => setAddressable(Math.max(0, n))} min={0} ariaLabel="Addressable students in chosen segments" />
+            <Field label={m.demandAddressable} hint={m.demandAddressableHint}>
+              <NumberInput value={addressable} onChange={(n) => setAddressable(Math.max(0, n))} min={0} ariaLabel={m.demandAddressable} />
             </Field>
-            <Field label="Reachable share (%)" hint="Assumption — via stated channels">
-              <NumberInput value={reachablePct} onChange={(n) => setReachablePct(Math.max(0, Math.min(100, n)))} min={0} max={100} step={0.1} ariaLabel="Reachable share percent" />
+            <Field label={m.demandReachable} hint={m.demandReachableHint}>
+              <NumberInput value={reachablePct} onChange={(n) => setReachablePct(Math.max(0, Math.min(100, n)))} min={0} max={100} step={0.1} ariaLabel={m.demandReachable} />
             </Field>
-            <Field label="Conversion to paid (%)" hint="Assumption — tested by Gate G-4 (waitlist experiment)">
-              <NumberInput value={conversionPct} onChange={(n) => setConversionPct(Math.max(0, Math.min(100, n)))} min={0} max={100} step={0.1} ariaLabel="Conversion to paid percent" />
+            <Field label={m.demandConversion} hint={m.demandConversionHint}>
+              <NumberInput value={conversionPct} onChange={(n) => setConversionPct(Math.max(0, Math.min(100, n)))} min={0} max={100} step={0.1} ariaLabel={m.demandConversion} />
             </Field>
           </div>
-          <div className="mt-4 space-y-1.5 rounded-md bg-navy-50 px-4 py-3 text-[14px]">
+          <div className="mt-4 space-y-1.5 rounded-md bg-primary-50 px-4 py-3 text-body">
             <p>
-              <span className="font-semibold text-navy">Step 1 — Addressable: </span>
-              {formatNumber(addressable)} students <EvidenceBadge kind="assumption" />
+              <span className="font-semibold text-ink">{m.step1} </span>
+              <span className="tnum">{formatNumber(addressable)}</span> {m.stepStudents}{" "}
+              <EvidenceBadge kind="assumption" />
             </p>
             <p>
-              <span className="font-semibold text-navy">Step 2 — Reachable: </span>
-              {formatNumber(addressable)} × {formatNumber(reachablePct, 1)}% ={" "}
-              <strong>{formatNumber(demand.reachable, 1)}</strong> students
+              <span className="font-semibold text-ink">{m.step2} </span>
+              <Formula>
+                {formatNumber(addressable)} × {formatNumber(reachablePct, 1)}% ={" "}
+                <strong>{formatNumber(demand.reachable, 1)}</strong>
+              </Formula>{" "}
+              {m.stepStudents}
             </p>
             <p>
-              <span className="font-semibold text-navy">Step 3 — Converted (expected paid enrolments / month): </span>
-              {formatNumber(demand.reachable, 1)} × {formatNumber(conversionPct, 1)}% ={" "}
-              <strong className="text-teal-700">{formatNumber(demand.expected, 1)}</strong>
+              <span className="font-semibold text-ink">{m.step3} </span>
+              <Formula>
+                {formatNumber(demand.reachable, 1)} × {formatNumber(conversionPct, 1)}% ={" "}
+                <strong className="text-primary-700">{formatNumber(demand.expected, 1)}</strong>
+              </Formula>
             </p>
           </div>
           {inputs && (
-            <p className="mt-3 text-[13px] text-slate-custom">
-              The {active?.name ?? ""} scenario assumes {formatNumber(inputs.enrolmentsByYear[0] ?? 0)} paid
-              enrolments / month in Year 1.{" "}
+            <p className="mt-3 text-supporting text-muted">
               {Math.abs(demand.expected - (inputs.enrolmentsByYear[0] ?? 0)) < 0.5
-                ? "The demand model above reproduces that figure exactly at its defaults."
-                : `The demand model above implies ${formatNumber(demand.expected, 1)} / month — change the inputs to test whether the scenario's enrolment assumption is reachable.`}
+                ? m.demandMatches(scenarioDisplay, formatNumber(inputs.enrolmentsByYear[0] ?? 0))
+                : m.demandDiffers(scenarioDisplay, formatNumber(inputs.enrolmentsByYear[0] ?? 0), formatNumber(demand.expected, 1))}
             </p>
           )}
         </Card>
       </div>
 
       <div className="mb-5">
-        <Card title="Customer segments" subtitle="MVP focus: S1 + S2. S3 is the margin opportunity in Year 2; S4 is not modelled in the Base case.">
-          <DataTable
-            headers={["Segment", "Need", "Willingness to pay", "Reach", "Role"]}
-            rows={SEGMENTS.map((s) => [
+        <Card title={m.segmentsTitle} subtitle={m.segmentsSubtitle}>
+          <PlainTable
+            headers={[m.segmentHeader, m.segmentNeed, m.segmentWillingness, m.segmentReach, m.segmentRole]}
+            rows={m.segments.map((s) => [
               `${s.id} — ${s.name}${s.note ? ` (${s.note})` : ""}`,
               s.need,
               s.willingness,
@@ -171,93 +198,84 @@ export default function MarketPage() {
       </div>
 
       <div className="mb-5 grid gap-5 lg:grid-cols-2">
-        <Card title="Competitor landscape" subtitle="Verified names only — observable dimensions, no invented figures">
-          <DataTable
-            headers={["Competitor", "Segment", "Revenue / price / enrolments"]}
-            rows={COMPETITORS.map((c) => [c.name, c.segment, "Not verified — not shown"])}
-            caption="No competitor's revenue, price list or enrolment count is stated anywhere in this study: none was verified from a primary source. Delivery mode, language and positioning are compared only where publicly stated; where a figure would otherwise appear, the platform flags it 'not verified'."
+        <Card title={m.competitorsTitle} subtitle={m.competitorsSubtitle} className="min-w-0">
+          <PlainTable
+            headers={[m.competitorHeader, m.competitorSegment, m.competitorFigures]}
+            rows={m.competitors.map((c) => [
+              <Ltr key="n">{c.name}</Ltr>,
+              c.segment,
+              c.note,
+            ])}
           />
-          <p className="mt-3 text-[13px] leading-relaxed text-slate-custom">
-            Positioning: curriculum-mapped, Arabic-first, mobile-first revision and skills learning at a mid-market
-            price — below premium live-tutoring platforms, above free content.
-          </p>
+          <p className="mt-3 text-caption text-muted">{m.competitorCaption}</p>
+          <p className="mt-2 text-supporting leading-relaxed text-ink-soft">{m.competitorPositioning}</p>
         </Card>
 
-        <Card title="SWOT" subtitle="Blueprint §2.6">
-          <div className="grid gap-3 sm:grid-cols-2">
-            {SWOT.map((q) => (
-              <div key={q.quadrant} className={`rounded-md border p-3 ${q.tone === "accent" ? "border-accent/30 bg-accent-100/50" : q.tone === "gold" ? "border-gold/40 bg-gold-100/50" : q.tone === "teal" ? "border-teal/30 bg-teal-100/60" : "border-line bg-navy-50"}`}>
-                <p className="text-[13px] font-bold uppercase tracking-wide text-navy">{q.quadrant}</p>
-                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[13px] leading-relaxed text-navy-700">
-                  {q.items.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
+        <Card title={m.swotTitle} subtitle={m.swotSubtitle}>
+          <dl className="space-y-4">
+            {m.swot.map((q) => (
+              <div key={q.quadrant} className="border-s-2 border-s-primary ps-3">
+                <dt className="text-subsection font-semibold text-ink">{q.quadrant}</dt>
+                {q.items.map((item) => (
+                  <dd key={item} className="mt-1 text-body leading-relaxed text-ink-soft">{item}</dd>
+                ))}
               </div>
             ))}
-          </div>
+          </dl>
         </Card>
       </div>
 
       <div className="mb-5">
-        <Card
-          title="Pricing assumptions"
-          subtitle="Price is the single most sensitive input — break-even below is computed live from the active scenario's fixed and variable costs"
-        >
-          <p className="text-[14px] leading-relaxed text-navy-700">
-            Base price (illustrative): <strong>{inputs ? formatEGP(inputs.price) : "—"}</strong> per course
-            enrolment. An optional <strong>{formatEGP(350)}/month</strong> subscription is specified in the
-            simulator but excluded from Base revenue until its take-up is evidenced.{" "}
+        <Card title={m.pricingTitle} subtitle={m.pricingSubtitle}>
+          <p className="text-body leading-relaxed text-ink-soft">
+            {inputs ? m.pricingBody(formatCurrencyEGP(inputs.price)) : "—"}{" "}
             <EvidenceBadge kind="assumption" />
           </p>
           {inputs && (
             <div className="mt-3">
               <DataTable
-                headers={["Course price", "Variable cost / enrolment", "Break-even enrolments / mo", "Break-even revenue / mo"]}
+                headers={[m.pricingPriceHeader, m.pricingVarHeader, m.pricingBeHeader, m.pricingBeRevenueHeader]}
                 rows={pricePoints.map((p) => {
                   const vAtPrice = inputs.instructorShare + inputs.supportCost + inputs.paymentFeePct * p;
                   const be = breakEven(fixed, p, vAtPrice);
                   return [
-                    formatEGP(p),
-                    formatEGP(vAtPrice, 2),
-                    be.defined ? `${formatNumber(be.continuous, 2)} → ${formatNumber(be.thresholdCeil)}` : "No break-even",
-                    be.defined ? formatEGP(be.revenue) : "—",
+                    <span key="p" className="whitespace-nowrap">{formatCurrencyEGP(p)}</span>,
+                    <span key="v" className="whitespace-nowrap">{formatCurrencyEGP(vAtPrice, 2)}</span>,
+                    be.defined ? <span key="b" className="whitespace-nowrap">{m.pricingContinuousNote(formatNumber(be.continuous, 2), formatNumber(be.thresholdCeil))}</span> : m.pricingNoBe,
+                    be.defined ? <span key="r" className="whitespace-nowrap">{formatCurrencyEGP(be.revenue)}</span> : "—",
                   ];
                 })}
-                caption="Break-even = fixed cost ÷ (price − variable cost). The payment fee is price-linked, so variable cost rises with price."
+                caption={m.pricingCaption}
               />
             </div>
           )}
         </Card>
       </div>
 
-      <Card title="Source register" subtitle="Every market fact carries its source, publication date and confidence. Accessed 5 Dec 2026.">
+      <Card title={m.sourcesTitle} subtitle={m.sourcesSubtitle}>
         <div className="space-y-4">
           {MARKET_SOURCES.map((s) => (
-            <div key={s.id} className="border-b border-navy-100 pb-4 last:border-0 last:pb-0">
+            <div key={s.id} className="border-b border-border pb-4 last:border-0 last:pb-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone="navy">{s.id}</Badge>
-                <a href={s.url} target="_blank" rel="noreferrer" className="text-[14px] font-semibold text-teal-700 underline">
-                  {s.title}
+                <a href={s.url} target="_blank" rel="noreferrer" className="text-body font-semibold text-primary underline">
+                  <Ltr>{s.title}</Ltr>
                 </a>
                 <Badge tone={s.confidence === "High" ? "green" : s.confidence === "Medium" ? "gold" : "neutral"}>
-                  Confidence: {s.confidence}
+                  {m.confidenceLabel(confidenceText(s.confidence))}
                 </Badge>
               </div>
-              <p className="mt-1 text-[13px] text-slate-custom">
-                {s.publisher} · {s.date}
+              <p className="mt-1 text-supporting text-muted">
+                <Ltr>{s.publisher} · {s.date}</Ltr>
               </p>
-              <p className="mt-1 text-[13px] leading-relaxed text-navy-700">{s.facts}</p>
+              <p className="mt-1 text-body leading-relaxed text-ink-soft">
+                <Ltr>{s.facts}</Ltr>
+              </p>
             </div>
           ))}
         </div>
         <div className="mt-4">
-          <Callout tone="info" title="Source limitations">
-            Market definitions differ by source (online education only vs broader EdTech vs paid-learner EdTech vs
-            smart learning); all are commercial forecasts, not official statistics. The only official figures used
-            are CAPMAS enrolment/connectivity data, MCIT/NTRA subscription data and World Bank internet-use data.
-            No competitor financials were verified — see the competitor table above.
-          </Callout>
+          <Callout tone="info" title={m.limitationsTitle}>{m.limitationsBody}</Callout>
         </div>
       </Card>
     </>

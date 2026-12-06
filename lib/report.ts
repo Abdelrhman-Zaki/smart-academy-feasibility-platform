@@ -14,6 +14,8 @@ import type {
   ValidationGate,
 } from "./types";
 import { formatEGP, formatNumber, formatPct, riskBand } from "./types";
+import { riskReportAr, riskReportEn } from "./i18n/dict/riskReport";
+import type { Locale } from "./i18n/types";
 import {
   INVESTMENT_BREAKDOWN,
   INVESTMENT_CONTINGENCY_PCT,
@@ -96,7 +98,9 @@ export interface SnapshotFinancials {
   unitCost: number | null;
   year1Revenue: number;
   year1Profit: number;
+  year2Revenue: number;
   year2Profit: number;
+  year3Revenue: number;
   year3Profit: number;
   totalProfit3yr: number;
   totalRevenue3yr: number;
@@ -326,12 +330,27 @@ function scenarioRow(
   };
 }
 
-function gateStatusText(study: StudyState, gateId: string): string {
+type SnapshotLabels = typeof riskReportEn.report.snapshot;
+
+function gateStatusText(study: StudyState, gateId: string, labels: SnapshotLabels): string {
   const gate = study.gates.find((g) => g.id === gateId);
-  if (!gate) return "No gate recorded";
-  if (gate.status === "passed") return `Passed — Gate ${gateId}`;
-  if (gate.status === "accepted") return `Accepted by owner — Gate ${gateId}`;
-  return `Pending — Gate ${gateId}`;
+  if (!gate) return labels.noGate;
+  if (gate.status === "passed") return labels.gatePassed(gateId);
+  if (gate.status === "accepted") return labels.gateAccepted(gateId);
+  return labels.gatePending(gateId);
+}
+
+/** Locale options for the snapshot. Without them the snapshot is
+ *  English with the legacy `en-EG` formatters (the pre-redesign
+ *  behaviour); the report page passes the active locale plus the
+ *  locale-aware Intl formatters from useLocale() so snapshot labels
+ *  and values follow the selected language. Engine-generated
+ *  sentences stay English — the engines are read-only. */
+export interface ReportSnapshotOptions {
+  locale?: Locale;
+  formatCurrencyEGP?: (value: number, decimals?: number) => string;
+  formatNumber?: (value: number, decimals?: number) => string;
+  formatPercent?: (value: number, decimals?: number) => string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -343,7 +362,15 @@ function gateStatusText(study: StudyState, gateId: string): string {
  * computed through the engines from the live study state; nothing is
  * hardcoded. Callers must treat the result as read-only.
  */
-export function buildReportSnapshot(study: StudyState): ReportSnapshot {
+export function buildReportSnapshot(
+  study: StudyState,
+  opts: ReportSnapshotOptions = {},
+): ReportSnapshot {
+  const labels: SnapshotLabels =
+    opts.locale === "ar" ? riskReportAr.report.snapshot : riskReportEn.report.snapshot;
+  const fmtEGP = opts.formatCurrencyEGP ?? formatEGP;
+  const fmtNumber = opts.formatNumber ?? formatNumber;
+  const fmtPct = opts.formatPercent ?? formatPct;
   const active =
     study.scenarios.find((s) => s.id === study.activeScenarioId) ??
     study.scenarios[0];
@@ -375,7 +402,9 @@ export function buildReportSnapshot(study: StudyState): ReportSnapshot {
     unitCost: unitCost(fixed, v, x1),
     year1Revenue: year1?.revenue ?? 0,
     year1Profit: year1?.profit ?? 0,
+    year2Revenue: year2?.revenue ?? 0,
     year2Profit: year2?.profit ?? 0,
+    year3Revenue: year3?.revenue ?? 0,
     year3Profit: year3?.profit ?? 0,
     totalProfit3yr: summary.totalProfit,
     totalRevenue3yr: summary.totalRevenue,
@@ -443,7 +472,11 @@ export function buildReportSnapshot(study: StudyState): ReportSnapshot {
       cheaperName: comparison.cheaperName,
       crossoverTripsPerMonth: crossover.exists ? crossover.tripsPerMonth : null,
       crossoverNote: crossover.exists
-        ? `Transport-volume crossover: the sites cost the same at ${formatNumber(crossover.tripsPerMonth, 2)} trips/month. Below it ${comparison.cheaperName} is cheaper; above it the other site is cheaper. This is a different variable from the blueprint's fixed-cost-only statement ("no break-even volume — Site B is cheaper at every volume"), which excludes transport (finding E-06).`
+        ? labels.crossoverNote(
+            fmtNumber(crossover.tripsPerMonth, 2),
+            comparison.cheaperName,
+            comparison.cheaperName === siteA.name ? siteB.name : siteA.name,
+          )
         : crossover.reason,
       classroom: {
         siteA: classComparison.a,
@@ -457,8 +490,7 @@ export function buildReportSnapshot(study: StudyState): ReportSnapshot {
         roundedCrossoverM3: classCrossoverRounded.exists
           ? classCrossoverRounded.quantityM3
           : null,
-        boardCrossoverNote:
-          'The board wrote "V = 17.44 m³" for the crossover. That value does not reproduce from the board\'s own equation (discrepancy D3); the exact crossover from the board\'s coefficients is 17,473 m³ (17,080 m³ with the lecturer\'s rounded coefficients 6.9 vs 4.9).',
+        boardCrossoverNote: labels.boardCrossoverNote,
       },
       taxi: {
         fixed: taxi.fixed,
@@ -620,94 +652,99 @@ export function buildReportSnapshot(study: StudyState): ReportSnapshot {
   const y3 = inputs.enrolmentsByYear[2] ?? 0;
   const growth2 = y1 > 0 ? (y2 / y1 - 1) * 100 : 0;
   const growth3 = y2 > 0 ? (y3 / y2 - 1) * 100 : 0;
+  const L = labels.assumptionLabels;
+  const V = labels.assumptionValidatedBy;
   const assumptions: AssumptionEntry[] = [
     {
       id: "A-01",
-      assumption: "Course price",
-      value: `${formatEGP(inputs.price)} / paid enrolment`,
+      assumption: L["A-01"],
+      value: labels.perEnrolmentValue(fmtEGP(inputs.price)),
       confidence: "Low",
-      validatedBy: "Gate G-4 (demand experiment)",
-      status: gateStatusText(study, "G-4"),
+      validatedBy: V["A-01"],
+      status: gateStatusText(study, "G-4", labels),
     },
     {
       id: "A-02a",
-      assumption: "Instructor share",
-      value: `${formatEGP(inputs.instructorShare)} / paid enrolment`,
+      assumption: L["A-02a"],
+      value: labels.perEnrolmentValue(fmtEGP(inputs.instructorShare)),
       confidence: "Low",
-      validatedBy: "Gate G-1 (instructor quotations)",
-      status: gateStatusText(study, "G-1"),
+      validatedBy: V["A-02a"],
+      status: gateStatusText(study, "G-1", labels),
     },
     {
       id: "A-02b",
-      assumption: "Support & materials",
-      value: `${formatEGP(inputs.supportCost)} / paid enrolment`,
+      assumption: L["A-02b"],
+      value: labels.perEnrolmentValue(fmtEGP(inputs.supportCost)),
       confidence: "Low",
-      validatedBy: "Gate G-3 (priced content plan)",
-      status: gateStatusText(study, "G-3"),
+      validatedBy: V["A-02b"],
+      status: gateStatusText(study, "G-3", labels),
     },
     {
       id: "A-03",
-      assumption: "Fixed operating cost",
-      value: `${formatEGP(fixed)} / month`,
+      assumption: L["A-03"],
+      value: labels.perMonthValue(fmtEGP(fixed)),
       confidence: "Low",
-      validatedBy: "Gate G-3 (priced content plan)",
-      status: gateStatusText(study, "G-3"),
+      validatedBy: V["A-03"],
+      status: gateStatusText(study, "G-3", labels),
     },
     {
       id: "A-04",
-      assumption: "Year-1 paid enrolments",
-      value: `${formatNumber(y1)} / month`,
+      assumption: L["A-04"],
+      value: labels.enrolmentsValue(fmtNumber(y1)),
       confidence: "Low",
-      validatedBy: "Gate G-4 (demand experiment)",
-      status: gateStatusText(study, "G-4"),
+      validatedBy: V["A-04"],
+      status: gateStatusText(study, "G-4", labels),
     },
     {
       id: "A-05",
-      assumption: "Enrolment growth",
-      value: `Year 2 +${formatNumber(growth2, 0)}%, Year 3 +${formatNumber(growth3, 0)}%`,
+      assumption: L["A-05"],
+      value: labels.growthValue(fmtNumber(growth2, 0), fmtNumber(growth3, 0)),
       confidence: "Low",
-      validatedBy: "Gate G-4 (demand experiment)",
-      status: gateStatusText(study, "G-4"),
+      validatedBy: V["A-05"],
+      status: gateStatusText(study, "G-4", labels),
     },
     {
       id: "A-07",
-      assumption: "Payment processing fee",
-      value: `${formatPct(inputs.paymentFeePct)} of price (${formatEGP(paymentFeePerEnrolment(inputs), 2)} / enrolment at current price)`,
+      assumption: L["A-07"],
+      value: labels.feeValue(
+        fmtPct(inputs.paymentFeePct),
+        fmtEGP(paymentFeePerEnrolment(inputs), 2),
+      ),
       confidence: "Low",
-      validatedBy: "Gate G-2 (payment-fee confirmation)",
-      status: gateStatusText(study, "G-2"),
+      validatedBy: V["A-07"],
+      status: gateStatusText(study, "G-2", labels),
     },
     {
       id: "A-11",
-      assumption: "Financial benefit per day saved (crashing)",
-      value: `${formatEGP(study.benefitPerDay)} / day`,
+      assumption: L["A-11"],
+      value: labels.benefitPerDayValue(fmtEGP(study.benefitPerDay)),
       confidence: "Low",
-      validatedBy: "Owner-set input (OD-09)",
-      status: "Illustrative — owner-set, unvalidated",
+      validatedBy: V["A-11"],
+      status: labels.ownerSetStatus,
     },
     {
       id: "A-12",
-      assumption: "Hosted LMS (no LMS capex)",
-      value: "Business launches on an existing hosted LMS; subscription inside fixed cost",
+      assumption: L["A-12"],
+      value: labels.lmsValue,
       confidence: "Medium",
-      validatedBy: "Gate G-5 (legal and tax review)",
-      status: gateStatusText(study, "G-5"),
+      validatedBy: V["A-12"],
+      status: gateStatusText(study, "G-5", labels),
     },
     {
       id: "A-13",
-      assumption: "Feasibility-platform build budget",
-      value: `${formatEGP(study.platformBudget)} — separate from business investment`,
+      assumption: L["A-13"],
+      value: labels.platformBudgetValue(fmtEGP(study.platformBudget)),
       confidence: "Medium",
-      validatedBy: "Separate budget — excluded from every business ROI and payback figure",
-      status: "Separate budget",
+      validatedBy: V["A-13"],
+      status: labels.separateBudgetStatus,
     },
     {
       id: "A-14",
-      assumption: "Business initial investment I₀",
-      value: formatEGP(inputs.investment),
+      assumption: L["A-14"],
+      value: fmtEGP(inputs.investment),
       confidence: "Medium",
-      validatedBy: "Gate G-3 (priced content plan)",
-      status: gateStatusText(study, "G-3"),
+      validatedBy: V["A-14"],
+      status: gateStatusText(study, "G-3", labels),
     },
   ];
 
